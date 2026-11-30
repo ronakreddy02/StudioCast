@@ -242,22 +242,34 @@ class RecordingWindow(QWidget):
 
     @staticmethod
     def _source_card(checkbox, symbol, description):
+
         card = QFrame()
+
         card.setObjectName("sourceCard")
+
         card.setMinimumHeight(126)
+
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
         layout = QVBoxLayout(card)
+
         layout.setContentsMargins(14, 13, 14, 13)
+
         layout.setSpacing(8)
-        icon = QLabel(symbol)
+        icon = QLabel(symbol)       
         icon.setObjectName("sourceIcon")
+
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignLeft)
         checkbox.setObjectName("sourceCheck")
+
         layout.addWidget(checkbox)
+
         helper = QLabel(description)
         helper.setObjectName("helperText")
         helper.setWordWrap(True)
+        
         layout.addWidget(helper)
+
         return card
 
     @staticmethod

@@ -108,7 +108,7 @@ class WindowCaptureSegment:
                     command.append("pipe:0")
                     command.append("-an")
                     command.append("-c:v")
-                    command.append("libx264")
+                    command.append("libx264")                       
                     command.append("-preset")
                     command.append("ultrafast")
                     command.append("-tune")
@@ -1788,7 +1788,7 @@ class FFmpegWrapper:
 
 
         # video mapping
-        if self.record_screen and self.record_webcam:
+        if self.record_screen and self.record_webcam: # command : [ ]
             command.append("-map")
             command.append("[video]")
 
@@ -1966,7 +1966,8 @@ class FFmpegWrapper:
 
             for active_process in self.processes:
 
-                if active_process.poll() is None and active_process.stdin:
+                if active_process.poll() is None and active_process.stdin:  
+
 
                     try:
                         active_process.stdin.write(b"q\n")
