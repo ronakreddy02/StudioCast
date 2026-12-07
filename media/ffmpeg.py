@@ -450,6 +450,10 @@ class FFmpegWrapper:
         self.record_microphone = False
         self.record_system_audio = False
 
+        # UI-selected picture-in-picture settings for final video composition.
+        self.webcam_overlay_size = (240, 180)
+        self.webcam_overlay_position = "bottom-right"
+
 
     def get_process_handle(self,process):
         # Get the Windows handle used to pause or resume FFmpeg
@@ -1668,6 +1672,23 @@ class FFmpegWrapper:
 
         # Restore screen and webcam positions on the shared capture timeline
         if self.record_screen and self.record_webcam:
+            allowed_sizes = {(160, 120), (240, 180), (320, 240)}
+            webcam_size = tuple(self.webcam_overlay_size)
+            if webcam_size not in allowed_sizes:
+                raise ValueError(f"Unsupported webcam overlay size: {webcam_size}")
+
+            overlay_positions = {
+                "bottom-right": ("W-w-20", "H-h-20"),
+                "bottom-left": ("20", "H-h-20"),
+                "top-right": ("W-w-20", "20"),
+                "top-left": ("20", "20"),
+            }
+            if self.webcam_overlay_position not in overlay_positions:
+                raise ValueError(
+                    f"Unsupported webcam overlay position: {self.webcam_overlay_position}"
+                )
+            overlay_x, overlay_y = overlay_positions[self.webcam_overlay_position]
+
             screen_padding = self.get_video_padding_duration(
                 screen_timing,
                 audio_timeline_duration,
@@ -1685,11 +1706,14 @@ class FFmpegWrapper:
             filters.append(
                 f"[{webcam_index}:v]"
                 f"select='{self.get_select_expression(webcam_timing)}',"
-                f"setpts={webcam_pts},scale=160:120[webcam]"
+                f"setpts={webcam_pts},scale={webcam_size[0]}:{webcam_size[1]}[webcam]"
             )
 
             webcam_enable = self.get_overlay_enable_expression(webcam_timing)
-            overlay_filter = "overlay=W-w-20:H-h-20:eof_action=pass:repeatlast=0"
+            overlay_filter = (
+                f"overlay={overlay_x}:{overlay_y}:"
+                "eof_action=pass:repeatlast=0"
+            )
 
             if webcam_enable:
                 overlay_filter += f":enable='{webcam_enable}'"
