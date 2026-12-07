@@ -2,6 +2,8 @@
 import pytest
 
 from domain.project import Project
+from domain.timeline import Timeline
+from domain.track import Track
 from uuid import UUID
 from datetime import timezone
 
@@ -50,3 +52,32 @@ def test_project_rejects_non_string_name():
 
     with pytest.raises(TypeError):
         Project(2)
+
+
+# Project-Timeline Integration Tests
+
+def test_project_has_timeline(project):
+
+    assert isinstance(project.timeline, Timeline)
+
+
+def test_projects_have_independent_timelines():
+
+    project1 = Project("Project A")
+    project2 = Project("Project B")
+
+    assert project1.timeline is not project2.timeline
+    assert project1.timeline.id != project2.timeline.id
+
+
+def test_project_timelines_have_independent_tracks():
+
+    project1 = Project("Project A")
+    project2 = Project("Project B")
+
+    track = Track("Video 1")
+
+    project1.timeline.add_track(track)
+
+    assert len(project1.timeline.tracks) == 1
+    assert len(project2.timeline.tracks) == 0
