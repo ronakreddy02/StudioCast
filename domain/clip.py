@@ -5,7 +5,7 @@ from math import isfinite
 from uuid import UUID, uuid4
 
 from domain.media_asset import MediaAsset
-
+from domain.effect import Effect
 
 @dataclass
 class Clip:
@@ -20,6 +20,12 @@ class Clip:
     source_in: float
     source_out: float
     id: UUID = field(default_factory=uuid4)
+
+    _effects : list[Effect]=field(
+        default_factory=list,
+        init=False,
+        repr=False
+    )
 
     def __post_init__(self):
 
@@ -54,4 +60,35 @@ class Clip:
     def timeline_end(self) -> float:
         """Return the time in seconds where this clip ends on the timeline."""
         return self.timeline_position + self.duration
+
+    @property
+    def effects(self) -> tuple[Effect,...]:
+        return tuple(self._effects)
+
+    def add_effect(self,effect: Effect) -> None:
+
+        if not isinstance(effect,Effect):
+            raise TypeError("effect must be and Effect instance")
+
+        if any (existing_effect.id == effect.id for existing_effect in self._effects):
+            raise ValueError("Effect with this ID already exists in the clip.")
+
+        self._effects.append(effect)
+
+
+    def remove_effect(self,effect: Effect)-> None:
+
+        if not isinstance(effect,Effect):
+            raise TypeError("effect must be and Effect instance")
+
+        for index, existing_effect in enumerate(self._effects):
+
+            if existing_effect.id == effect.id:
+                del self._effects[index]
+                return
+
+        raise ValueError("Effect does not exists in the clip") 
+
     
+
+        

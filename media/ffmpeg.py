@@ -1297,7 +1297,13 @@ class FFmpegWrapper:
             return None
         
         if count == 1:
-            shutil.copy2(items[0], output_path)
+            # Both files are in the same session folder. A hard link avoids
+            # copying a potentially large capture file before final composition.
+            try:
+                output_path.hardlink_to(items[0])
+            except OSError:
+                # Keep the previous behavior on filesystems without hard-link support.
+                shutil.copy2(items[0], output_path)
             return output_path
 
         
@@ -1517,8 +1523,10 @@ class FFmpegWrapper:
         # Make a new folder for this recording session
         timestamp = datetime.now()
         filename_time = timestamp.strftime("%Y-%m-%d_%H-%M-%S")
-        recordings_folder = Path(__file__).resolve().parent.parent / "recordings"
-        recordings_folder.mkdir(exist_ok=True)
+        # Save recordings outside the repository in the user's Videos library.
+        # Each timestamped folder holds final.mp4, session.json, and source MKVs.
+        recordings_folder = Path.home() / "Videos" / "StudioCast Recordings"
+        recordings_folder.mkdir(parents=True, exist_ok=True)
 
         session_folder = recordings_folder / f"recording_{filename_time}"
 
@@ -1562,12 +1570,19 @@ class FFmpegWrapper:
 
     def cleanup_temp_files(self):
 
-        # Keep only the final video and session information
+        # Keep final.mp4, session.json, and every .mkv source/segment so the
+        # independent screen, webcam, and audio tracks can be reviewed in Videos.
+        # Remove only disposable progress and FFmpeg log files after success.
         keep_files = {"final.mp4", "session.json"}
 
         for file_path in self.session_folder.iterdir():
 
-            if file_path.is_file() and file_path.name not in keep_files:
+            is_source_recording = file_path.suffix.lower() == ".mkv"
+            if (
+                file_path.is_file()
+                and file_path.name not in keep_files
+                and not is_source_recording
+            ):
 
                 try:
                     file_path.unlink()
@@ -1842,14 +1857,19 @@ class FFmpegWrapper:
 
 
 
-        # final video
+        # Final export only: use the Intel Quick Sync encoder already used by
+        # StudioCast's capture processes. This does not change live capture FPS.
         if self.record_screen or self.record_webcam:
             command.append("-c:v")
-            command.append("libx264")
+            command.append("h264_qsv")
             command.append("-preset")
-            command.append("faster")
+            command.append("veryfast")
+            command.append("-b:v")
+            command.append("6M")
+            command.append("-bf")
+            command.append("0")
             command.append("-pix_fmt")
-            command.append("yuv420p")
+            command.append("nv12")
 
         # final audio
         if self.record_microphone or self.record_system_audio:

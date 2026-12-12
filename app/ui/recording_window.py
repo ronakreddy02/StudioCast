@@ -68,7 +68,7 @@ class RecordingWindow(QWidget):
         self.setObjectName("recordingWindow")
 
         # Heading
-        self.title = QLabel("StudioCast Capture Studio")
+        self.title = QLabel("StudioCast")
         self.title.setObjectName("pageTitle")
         self.title.setWordWrap(True)
 
@@ -81,7 +81,7 @@ class RecordingWindow(QWidget):
         # Recording area
         self.area = QComboBox()
         self.area.addItems(["Full Screen", "Selected Area", "Window"])
-        self.area.setMinimumHeight(46)
+        self.area.setMinimumHeight(36)
 
         # Buttons
         self.record_video = QPushButton("Start Recording")
@@ -99,7 +99,7 @@ class RecordingWindow(QWidget):
             self.pause_button,
             self.resume_button,
         ):
-            button.setMinimumHeight(48)
+            button.setMinimumHeight(40)
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         self.stop_video.setEnabled(False)
@@ -161,25 +161,20 @@ class RecordingWindow(QWidget):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(16)
 
-        # Editor-style top bar: compact brand area and a persistent session status.
+        # Keep the header compact, like a conventional desktop editing application.
         header = QHBoxLayout()
         header.setSpacing(14)
-        brand_mark = QLabel("SC")
-        brand_mark.setObjectName("brandMark")
-        brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        brand_mark.setFixedSize(44, 44)
         heading_stack = QVBoxLayout()
         heading_stack.setSpacing(2)
         heading_stack.addWidget(self.title)
-        subtitle = QLabel("STUDIO  /  RECORDING SESSION")
+        subtitle = QLabel("Recorder")
         subtitle.setObjectName("subtitle")
         heading_stack.addWidget(subtitle)
-        header.addWidget(brand_mark)
         header.addLayout(heading_stack, 1)
         header.addWidget(self.status, 0, Qt.AlignmentFlag.AlignRight)
         layout.addLayout(header)
 
-        # Main workspace mirrors a video editor: source controls at left, monitor at right.
+        # The source list and preview use a familiar editing-workspace arrangement.
         workspace = QHBoxLayout()
         workspace.setSpacing(16)
         source_panel = QFrame()
@@ -189,14 +184,14 @@ class RecordingWindow(QWidget):
         source_panel_layout.setContentsMargins(16, 16, 16, 16)
         source_panel_layout.setSpacing(10)
         source_panel_layout.addWidget(self._section_heading(
-            "INPUTS", "Choose session sources"
+            "Recording sources", "Select what to capture"
         ))
 
         source_cards = (
-            self._source_card(self.screen, "▣", "Display capture"),
-            self._source_card(self.webcam, "◉", "Camera input"),
-            self._source_card(self.microphone, "♩", "Voice input"),
-            self._source_card(self.system_audio, "♫", "Desktop audio"),
+            self._source_card(self.screen, "Display capture"),
+            self._source_card(self.webcam, "Camera input"),
+            self._source_card(self.microphone, "Microphone input"),
+            self._source_card(self.system_audio, "Computer audio"),
         )
         for card in source_cards:
             source_panel_layout.addWidget(card)
@@ -206,7 +201,7 @@ class RecordingWindow(QWidget):
         area_layout = QVBoxLayout(area_card)
         area_layout.setContentsMargins(12, 12, 12, 12)
         area_layout.setSpacing(7)
-        area_label = QLabel("CAPTURE AREA")
+        area_label = QLabel("Capture area")
         area_label.setObjectName("fieldLabel")
         area_layout.addWidget(area_label)
         area_layout.addWidget(self.area)
@@ -218,7 +213,7 @@ class RecordingWindow(QWidget):
         webcam_layout = QVBoxLayout(webcam_card)
         webcam_layout.setContentsMargins(12, 12, 12, 12)
         webcam_layout.setSpacing(7)
-        webcam_heading = QLabel("WEBCAM OVERLAY")
+        webcam_heading = QLabel("Webcam overlay")
         webcam_heading.setObjectName("fieldLabel")
         webcam_layout.addWidget(webcam_heading)
         self.webcam_size = QComboBox()
@@ -240,11 +235,11 @@ class RecordingWindow(QWidget):
         monitor_column = QVBoxLayout()
         monitor_column.setSpacing(14)
         monitor_toolbar = QHBoxLayout()
-        monitor_title = QLabel("PROGRAM MONITOR")
+        monitor_title = QLabel("Preview")
         monitor_title.setObjectName("sectionTitle")
         monitor_toolbar.addWidget(monitor_title)
         monitor_toolbar.addStretch(1)
-        self.monitor_mode = QLabel("IDLE")
+        self.monitor_mode = QLabel("Idle")
         self.monitor_mode.setObjectName("monitorBadge")
         monitor_toolbar.addWidget(self.monitor_mode)
         monitor_column.addLayout(monitor_toolbar)
@@ -253,16 +248,12 @@ class RecordingWindow(QWidget):
         preview.setObjectName("previewCanvas")
         preview_layout = QVBoxLayout(preview)
         preview_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_icon = QLabel("▣")
-        preview_icon.setObjectName("previewIcon")
-        preview_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_title = QLabel("STUDIOCAST MONITOR")
+        preview_title = QLabel("No preview")
         preview_title.setObjectName("previewTitle")
         preview_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_hint = QLabel("Live source preview will appear here when available.")
+        preview_hint = QLabel("Select Screen to show the desktop while recording.")
         preview_hint.setObjectName("previewHint")
         preview_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_layout.addWidget(preview_icon)
         preview_layout.addWidget(preview_title)
         preview_layout.addWidget(preview_hint)
         self.preview_stack = QStackedWidget()
@@ -287,18 +278,18 @@ class RecordingWindow(QWidget):
         playback_controls.addWidget(self.playback_position, 1)
         monitor_column.addLayout(playback_controls)
 
-        # The monitor footer emphasizes timecode and active capture lanes like an editor.
+        # Keep elapsed time and selected sources visible below the preview.
         session_card = QFrame()
         session_card.setObjectName("sessionCard")
         session_layout = QHBoxLayout(session_card)
         session_layout.setContentsMargins(16, 12, 16, 12)
         session_layout.setSpacing(14)
-        timer_caption = QLabel("SESSION")
+        timer_caption = QLabel("Elapsed time")
         timer_caption.setObjectName("eyebrow")
         session_layout.addWidget(timer_caption)
         session_layout.addWidget(self.timer_label)
         session_layout.addStretch(1)
-        self.active_sources_label = QLabel("NO INPUTS ARMED")
+        self.active_sources_label = QLabel("Sources: none")
         self.active_sources_label.setObjectName("activeSources")
         session_layout.addWidget(self.active_sources_label)
         monitor_column.addWidget(session_card)
@@ -314,7 +305,7 @@ class RecordingWindow(QWidget):
         controls.addWidget(self.stop_video, 1)
         layout.addLayout(controls)
 
-        footer = QLabel("STUDIOCAST  •  Independent capture sources  •  Auto-save on stop")
+        footer = QLabel("Recordings are saved under Videos / StudioCast Recordings.")
         footer.setObjectName("footerText")
         layout.addWidget(footer, 0, Qt.AlignmentFlag.AlignRight)
 
@@ -373,23 +364,19 @@ class RecordingWindow(QWidget):
         return heading
 
     @staticmethod
-    def _source_card(checkbox, symbol, description):
+    def _source_card(checkbox, description):
 
         card = SourceCard(checkbox)
         card.setAccessibleName(f"{checkbox.text()} recording source")
         card.setAccessibleDescription(description)
 
-        card.setMinimumHeight(72)
+        card.setMinimumHeight(64)
 
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         layout = QHBoxLayout(card)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(10)
-        icon = QLabel(symbol)
-        icon.setObjectName("sourceIcon")
-        icon.setFixedWidth(24)
-        layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
         checkbox.setObjectName("sourceCheck")
         checkbox.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         checkbox.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -430,14 +417,16 @@ class RecordingWindow(QWidget):
             for checkbox in (self.screen, self.webcam, self.microphone, self.system_audio)
             if checkbox.isChecked()
         ]
-        self.active_sources_label.setText("  /  ".join(active) if active else "NO INPUTS ARMED")
+        self.active_sources_label.setText(
+            f"Sources: {', '.join(active)}" if active else "Sources: none"
+        )
         current_state = self.status.property("state")
         if current_state == "recording":
-            self.monitor_mode.setText("REC")
+            self.monitor_mode.setText("Recording")
         elif current_state == "paused":
-            self.monitor_mode.setText("PAUSED")
+            self.monitor_mode.setText("Paused")
         else:
-            self.monitor_mode.setText("ARMED" if active else "IDLE")
+            self.monitor_mode.setText("Ready" if active else "Idle")
 
     @Slot(bool)
     def _update_webcam_controls(self, enabled):
@@ -544,77 +533,65 @@ class RecordingWindow(QWidget):
         self.status.style().polish(self.status)
         if hasattr(self, "monitor_mode"):
             if state == "recording":
-                self.monitor_mode.setText("REC")
+                self.monitor_mode.setText("Recording")
             elif state == "paused":
-                self.monitor_mode.setText("PAUSED")
+                self.monitor_mode.setText("Paused")
             else:
                 armed = any(checkbox.isChecked() for checkbox in (
                     self.screen, self.webcam, self.microphone, self.system_audio
                 ))
-                self.monitor_mode.setText("ARMED" if armed else "IDLE")
+                self.monitor_mode.setText("Ready" if armed else "Idle")
 
     @staticmethod
     def _dashboard_styles():
         return """
             QWidget#recordingWindow {
-                background: #0b0f16;
-                color: #e5eaf3;
+                background: #000000;
+                color: #d8dbe0;
                 font-family: "Segoe UI", "Arial", sans-serif;
                 font-size: 10pt;
             }
-            QLabel#brandMark {
-                background: #6d5dfc;
-                border-radius: 12px;
-                color: white;
-                font-size: 13pt;
-                font-weight: 800;
-            }
             QLabel#pageTitle {
-                color: #f4f6fb;
-                font-size: 17pt;
-                font-weight: 700;
+                color: #e4e6e9;
+                font-size: 15pt;
+                font-weight: 600;
             }
             QLabel#subtitle, QLabel#helperText, QLabel#footerText, QLabel#previewHint {
-                color: #8792a5;
+                color: #9da3ac;
                 font-size: 8.5pt;
             }
             QLabel#sectionTitle, QLabel#fieldLabel {
-                color: #dce3ef;
+                color: #d8dbe0;
                 font-size: 10pt;
-                font-weight: 700;
+                font-weight: 600;
             }
             QFrame#panel, QFrame#sessionCard {
-                background: #121925;
-                border: 1px solid #222d3c;
-                border-radius: 12px;
+                background: #24272c;
+                border: 1px solid #383c43;
+                border-radius: 6px;
             }
             QFrame#nestedPanel {
-                background: #0e141e;
-                border: 1px solid #263244;
-                border-radius: 9px;
+                background: #202327;
+                border: 1px solid #383c43;
+                border-radius: 5px;
             }
             QFrame#sourceCard {
-                background: #171f2c;
-                border: 1px solid #273347;
-                border-radius: 9px;
+                background: #292c31;
+                border: 1px solid #3a3e45;
+                border-radius: 5px;
             }
-            QFrame#sourceCard:hover { border-color: #7468ff; background: #1b2534; }
+            QFrame#sourceCard:hover { border-color: #5e8297; background: #2d3339; }
             QFrame#sourceCard[selected="true"] {
-                border: 1px solid #766bff;
-                background: #211f3a;
+                border: 1px solid #5e8297;
+                background: #29363e;
             }
             QFrame#previewCanvas {
-                background: #080b11;
-                border: 1px solid #273244;
-                border-radius: 12px;
-            }
-            QLabel#sourceIcon {
-                color: #8b80ff;
-                font-size: 15pt;
-                font-weight: 700;
+                background: #000000;
+                border: 1px solid #383c43;
+                border-radius: 5px;
             }
             QCheckBox#sourceCheck {
-                color: #e3e8f1;
+                color: #d8dbe0;
                 font-size: 10pt;
                 font-weight: 600;
                 spacing: 8px;
@@ -624,98 +601,93 @@ class RecordingWindow(QWidget):
                 height: 15px;
                 border: 1px solid #4a5870;
                 border-radius: 4px;
-                background: #111824;
+                background: #202327;
             }
             QCheckBox#sourceCheck::indicator:checked {
-                background: #6d5dfc;
-                border-color: #8d82ff;
+                background: #5e8297;
+                border-color: #7095aa;
             }
             QComboBox {
-                background: #171f2c;
-                border: 1px solid #303c50;
-                border-radius: 7px;
-                color: #e1e7f0;
+                background: #292c31;
+                border: 1px solid #41454c;
+                border-radius: 5px;
+                color: #d8dbe0;
                 padding: 0 10px;
                 font-size: 9pt;
             }
-            QComboBox:focus { border: 1px solid #766bff; }
+            QComboBox:focus { border: 1px solid #5e8297; }
             QComboBox::drop-down { border: 0; width: 34px; }
             QComboBox QAbstractItemView {
-                background: #171f2c;
-                border: 1px solid #303c50;
-                color: #e1e7f0;
-                selection-background-color: #302d55;
+                background: #292c31;
+                border: 1px solid #41454c;
+                color: #d8dbe0;
+                selection-background-color: #34434d;
                 selection-color: #ffffff;
                 outline: 0;
                 padding: 4px;
             }
             QLabel#eyebrow {
-                color: #8591a5;
+                color: #969ca5;
                 font-size: 8pt;
                 font-weight: 700;
                 letter-spacing: 1px;
             }
             QLabel#timerLabel {
-                color: #f2f5fa;
+                color: #e5e7eb;
                 font-family: "Consolas", "Courier New", monospace;
                 font-size: 22pt;
                 font-weight: 700;
             }
             QLabel#statusLabel {
-                background: #1b2432;
-                border: 1px solid #2c3849;
-                border-radius: 8px;
-                color: #aeb9ca;
+                background: #292c31;
+                border: 1px solid #41454c;
+                border-radius: 5px;
+                color: #c0c4ca;
                 font-size: 8pt;
                 font-weight: 650;
                 padding: 6px 10px;
             }
-            QLabel#statusLabel[state="recording"] { background: #142a23; border-color: #285b43; color: #65d99b; }
-            QLabel#statusLabel[state="paused"] { background: #302718; border-color: #67502b; color: #e6bd63; }
-            QLabel#statusLabel[state="error"] { background: #321d24; border-color: #66303b; color: #ff8995; }
+            QLabel#statusLabel[state="recording"] { background: #203329; border-color: #42664e; color: #a7d3ad; }
+            QLabel#statusLabel[state="paused"] { background: #383126; border-color: #66583c; color: #dbc68e; }
+            QLabel#statusLabel[state="error"] { background: #3a292b; border-color: #674346; color: #e5a8aa; }
             QLabel#monitorBadge, QLabel#activeSources {
-                background: #1a2432;
-                border: 1px solid #2d3a4d;
-                border-radius: 6px;
-                color: #aebbd0;
-                font-size: 8pt;
-                font-weight: 700;
-                padding: 5px 9px;
+                color: #aeb4bd;
+                font-size: 9pt;
+                font-weight: 500;
             }
-            QLabel#previewIcon { color: #59677c; font-size: 34pt; }
-            QLabel#previewTitle { color: #aeb9ca; font-size: 11pt; font-weight: 700; letter-spacing: 2px; }
-            QLabel#livePreview { background: #080b11; color: #8792a5; }
-            QSlider::groove:horizontal { height: 4px; background: #303b4e; border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #766bff; border-radius: 2px; }
-            QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: #e4e8f2; border-radius: 6px; }
+            QLabel#previewTitle { color: #bec2c8; font-size: 11pt; font-weight: 600; }
+            QLabel#livePreview { background: #000000; color: #9da3ac; }
+            QSlider::groove:horizontal { height: 4px; background: #41454c; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: #5e8297; border-radius: 2px; }
+            QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: #c5c9ce; border-radius: 6px; }
             QPushButton {
-                border: 1px solid #303b4e;
-                border-radius: 8px;
+                border: 1px solid #41454c;
+                border-radius: 5px;
                 font-size: 9pt;
                 font-weight: 650;
                 padding: 0 12px;
             }
             QPushButton#primaryButton {
-                background: #6d5dfc;
-                border-color: #7e70ff;
+                background: #4d7186;
+                border-color: #5e8297;
                 color: #ffffff;
             }
-            QPushButton#primaryButton:hover { background: #5b4be7; }
+            QPushButton#primaryButton:hover { background: #5a7d91; }
             QPushButton#stopButton {
-                background: #2b1b22;
-                border-color: #57303b;
-                color: #ff9aa5;
+                background: #352628;
+                border-color: #674346;
+                color: #e5a8aa;
             }
-            QPushButton#stopButton:hover:enabled { background: #3b222b; }
+            QPushButton#stopButton:hover:enabled { background: #422d30; }
             QPushButton#secondaryButton {
-                background: #1b2432;
-                color: #d0d8e5;
+                background: #292c31;
+                color: #d0d3d8;
             }
-            QPushButton#secondaryButton:hover:enabled { background: #263246; }
+            QPushButton#secondaryButton:hover:enabled { background: #353a41; }
             QPushButton:disabled {
-                background: #141b26;
-                border-color: #222d3c;
-                color: #5e6a7d;
+                background: #222529;
+                border-color: #34383e;
+                color: #777e87;
             }
             QLabel#footerText { color: #687589; font-size: 8pt; }
         """
