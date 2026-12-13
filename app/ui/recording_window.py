@@ -5,7 +5,13 @@ from app.ui.region_selector import RegionSelector
 from app.controllers.recording_controller import RecordingController
 
 from PySide6.QtCore import QTimer, Qt, Slot, QUrl
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import (
+    QAudioOutput,
+    QCamera,
+    QMediaCaptureSession,
+    QMediaDevices,
+    QMediaPlayer,
+)
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QApplication,
@@ -130,7 +136,8 @@ class RecordingWindow(QWidget):
         # Controller
         self.controller = RecordingController()
 
-        # Qt Multimedia plays the finalized MP4 inside the studio monitor.
+        # Qt Multimedia plays the finalized MP4 inside the studio monitor and
+        # supplies a live camera view before recording begins.
         self.media_player = QMediaPlayer(self)
         self.audio_output = QAudioOutput(self)
         self.media_player.setAudioOutput(self.audio_output)
@@ -174,7 +181,7 @@ class RecordingWindow(QWidget):
         header.addWidget(self.status, 0, Qt.AlignmentFlag.AlignRight)
         layout.addLayout(header)
 
-        # The source list and preview use a familiar editing-workspace arrangement.
+        # The source list and paired previews use a familiar recorder layout.
         workspace = QHBoxLayout()
         workspace.setSpacing(16)
         source_panel = QFrame()
@@ -244,28 +251,63 @@ class RecordingWindow(QWidget):
         monitor_toolbar.addWidget(self.monitor_mode)
         monitor_column.addLayout(monitor_toolbar)
 
-        preview = QFrame()
-        preview.setObjectName("previewCanvas")
-        preview_layout = QVBoxLayout(preview)
-        preview_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_title = QLabel("No preview")
-        preview_title.setObjectName("previewTitle")
-        preview_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_hint = QLabel("Select Screen to show the desktop while recording.")
-        preview_hint.setObjectName("previewHint")
-        preview_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_layout.addWidget(preview_title)
-        preview_layout.addWidget(preview_hint)
-        self.preview_stack = QStackedWidget()
-        self.preview_stack.addWidget(preview)
-        self.live_preview_label = QLabel("Waiting for screen capture…")
+        preview = QWidget()
+        preview_layout = QHBoxLayout(preview)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.setSpacing(12)
+
+        self.screen_preview_panel = QFrame()
+        self.screen_preview_panel.setObjectName("previewCanvas")
+        screen_preview_layout = QVBoxLayout(self.screen_preview_panel)
+        screen_preview_layout.setContentsMargins(10, 8, 10, 10)
+        screen_preview_layout.setSpacing(6)
+        screen_preview_header = QHBoxLayout()
+        screen_preview_title = QLabel("Screen")
+        screen_preview_title.setObjectName("previewTitle")
+        self.screen_preview_state = QLabel("Primary display")
+        self.screen_preview_state.setObjectName("previewHint")
+        screen_preview_header.addWidget(screen_preview_title)
+        screen_preview_header.addStretch(1)
+        screen_preview_header.addWidget(self.screen_preview_state)
+        screen_preview_layout.addLayout(screen_preview_header)
+        self.live_preview_label = QLabel("Screen preview is off")
         self.live_preview_label.setObjectName("livePreview")
         self.live_preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.live_preview_label.setMinimumSize(320, 220)
-        self.preview_stack.addWidget(self.live_preview_label)
+        self.live_preview_label.setMinimumSize(260, 180)
+        self.live_preview_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        screen_preview_layout.addWidget(self.live_preview_label, 1)
+        preview_layout.addWidget(self.screen_preview_panel, 3)
+
+        self.camera_preview_panel = QFrame()
+        self.camera_preview_panel.setObjectName("previewCanvas")
+        camera_preview_layout = QVBoxLayout(self.camera_preview_panel)
+        camera_preview_layout.setContentsMargins(10, 8, 10, 10)
+        camera_preview_layout.setSpacing(6)
+        camera_preview_header = QHBoxLayout()
+        camera_preview_title = QLabel("Webcam")
+        camera_preview_title.setObjectName("previewTitle")
+        self.camera_preview_state = QLabel("Camera off")
+        self.camera_preview_state.setObjectName("previewHint")
+        camera_preview_header.addWidget(camera_preview_title)
+        camera_preview_header.addStretch(1)
+        camera_preview_header.addWidget(self.camera_preview_state)
+        camera_preview_layout.addLayout(camera_preview_header)
+        self.camera_preview = QVideoWidget()
+        self.camera_preview.setMinimumSize(200, 180)
+        self.camera_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        camera_preview_layout.addWidget(self.camera_preview, 1)
+        preview_layout.addWidget(self.camera_preview_panel, 2)
+
+        self.preview_stack = QStackedWidget()
+        self.preview_stack.addWidget(preview)
         self.video_widget = QVideoWidget()
         self.preview_stack.addWidget(self.video_widget)
         self.media_player.setVideoOutput(self.video_widget)
+
+        self.camera = None
+        self.camera_session = QMediaCaptureSession(self)
+        self.camera_session.setVideoOutput(self.camera_preview)
+        self._start_camera_preview()
         monitor_column.addWidget(self.preview_stack, 1)
 
         playback_controls = QHBoxLayout()
@@ -348,6 +390,8 @@ class RecordingWindow(QWidget):
         self.webcam_position.currentIndexChanged.connect(self._apply_webcam_settings)
         self._update_webcam_controls(self.webcam.isChecked())
         self._apply_webcam_settings()
+        self.screen.toggled.connect(self._update_screen_preview_state)
+        self._update_screen_preview_state(self.screen.isChecked())
 
     @staticmethod
     def _section_heading(title, description):
@@ -438,10 +482,46 @@ class RecordingWindow(QWidget):
         self.controller.wrapper.webcam_overlay_size = self.webcam_size.currentData()
         self.controller.wrapper.webcam_overlay_position = self.webcam_position.currentData()
 
+    def _start_camera_preview(self):
+        cameras = QMediaDevices.videoInputs()
+        if not cameras:
+            self.camera_preview_state.setText("No camera found")
+            return
+        camera = next(
+            (device for device in cameras if "integrated webcam" in device.description().casefold()),
+            cameras[0],
+        )
+        self.camera = QCamera(camera, self)
+        self.camera_session.setCamera(self.camera)
+        self.camera.errorOccurred.connect(self._on_camera_error)
+        self.camera.activeChanged.connect(self._on_camera_active_changed)
+        self.camera.start()
+
+    @Slot(bool)
+    def _on_camera_active_changed(self, active):
+        self.camera_preview_state.setText("Live" if active else "Camera off")
+
+    @Slot(QCamera.Error, str)
+    def _on_camera_error(self, error, message):
+        if error != QCamera.Error.NoError:
+            self.camera_preview_state.setText("Camera unavailable")
+            self.camera_preview.setToolTip(message)
+
+    @Slot(bool)
+    def _update_screen_preview_state(self, enabled):
+        self.screen_preview_state.setText(
+            "Selected for recording" if enabled else "Preview only"
+        )
+        if not self.is_recording:
+            # Idle preview should show the desktop as it appears, including this
+            # window when StudioCast is the active screen.
+            self._set_capture_exclusion(False)
+            if not self.live_preview_timer.isActive():
+                self.live_preview_timer.start()
+            self._update_live_preview()
+
     def _update_live_preview(self):
-        # Windows capture affinity excludes this app from the sampled desktop without
-        # hiding or flashing the StudioCast window.
-        if not self.is_recording or not self.screen.isChecked():
+        if self.preview_stack.currentWidget() is self.video_widget:
             return
         screen = QApplication.primaryScreen()
         if screen is None:
@@ -461,7 +541,7 @@ class RecordingWindow(QWidget):
                     Qt.TransformationMode.SmoothTransformation,
                 )
             )
-            self.preview_stack.setCurrentWidget(self.live_preview_label)
+            self.screen_preview_state.setText("Live")
 
     def _set_capture_exclusion(self, exclude):
         """Ask Windows to omit StudioCast from screen-capture surfaces while recording."""
@@ -798,6 +878,10 @@ class RecordingWindow(QWidget):
         )
 
         QApplication.processEvents()
+        if record_webcam and self.camera is not None:
+            # The camera preview owns the device, so release it before FFmpeg opens it.
+            self.camera.stop()
+            self.camera_preview_state.setText("Starting recording")
         result = self.controller.start(
             record_screen,
             record_webcam,
@@ -807,6 +891,8 @@ class RecordingWindow(QWidget):
         )
 
         if result is not True:
+            if record_webcam and self.camera is not None:
+                self.camera.start()
             if self._capture_exclusion_active:
                 self._set_capture_exclusion(False)
             self._set_status(
@@ -822,9 +908,11 @@ class RecordingWindow(QWidget):
         self.timer_label.setText("00:00:00")
         self.timer.start(1000)
         self.process_monitor_timer.start(1000)
-        # Start preview sampling only after capture sources have started.
+        # Keep the screen view refreshed while the paired preview is visible.
         if record_screen:
             self.live_preview_timer.start()
+        if record_webcam and self.camera is not None:
+            self.camera_preview_state.setText("In use by recording")
 
         self._set_status("Recording...", "recording")
         self.record_video.setEnabled(False)
@@ -932,6 +1020,11 @@ class RecordingWindow(QWidget):
         if self._capture_exclusion_active:
             self._set_capture_exclusion(False)
 
+        self._update_screen_preview_state(self.screen.isChecked())
+
+        if self.webcam.isChecked() and self.camera is not None:
+            self.camera.start()
+
         self.record_video.setEnabled(True)
         self.stop_video.setEnabled(False)
         self.pause_button.setEnabled(False)
@@ -1005,6 +1098,10 @@ class RecordingWindow(QWidget):
             self.hotkeys.stop()
         self.live_preview_timer.stop()
         self.media_player.stop()
+        if self.camera is not None:
+            self.camera.stop()
+        if self._capture_exclusion_active:
+            self._set_capture_exclusion(False)
 
         controller = getattr(self, "controller", None)
 

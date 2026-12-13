@@ -285,3 +285,5 @@ def test_clip_effects_collection_is_read_only(media_asset):
 
     assert len(clip.effects) == 1
     assert effect in clip.effects
+
+    
