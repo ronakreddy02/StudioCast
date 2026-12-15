@@ -1476,7 +1476,12 @@ class FFmpegWrapper:
 
         #microphone audio
         command.append("-af")
-        command.append("afftdn=nr=10:nf=-40,dynaudnorm=f=50:g=5")
+        # Reduce steady room noise and gently attenuate the mic between phrases.
+        # The soft gate leaves room for quiet speech and natural sentence tails.
+        command.append(
+            "afftdn=nr=15:nf=-40,"
+            "agate=threshold=0.01:ratio=2:attack=20:release=250:range=0.25"
+        )
         command.append("-c:a")
         command.append("aac")
         command.append("-b:a")
@@ -1539,6 +1544,44 @@ class FFmpegWrapper:
 
     
     # Save session times and segment details
+    def get_session_sync_offsets(self):
+        # Save each source segment's start on StudioCast's active-recording clock
+        offsets = {}
+        timeline_position = 0.0
+
+        for segment_index, segment in enumerate(self.segments):
+
+            segment_start = datetime.fromisoformat(
+                segment["start_time"]
+            ).timestamp()
+            segment_end_value = segment.get("end_time")
+
+            segment_end = (
+                datetime.fromisoformat(segment_end_value).timestamp()
+                if segment_end_value
+                else self.session_end_time.timestamp()
+            )
+
+            for source_files in self.segment_files.values():
+
+                if segment_index >= len(source_files):
+                    continue
+                source_path = source_files[segment_index]
+
+                try:
+                    source_start = self.get_file_creation_time(source_path)
+
+                except OSError:
+                    continue
+                offsets[Path(source_path).name] = timeline_position + max(
+                    0.0, source_start - segment_start
+                )
+
+            timeline_position += max(0.0, segment_end - segment_start)
+
+        return offsets
+
+
     def save_session_info(self):
 
         # Save recording times and segment details
@@ -1561,6 +1604,7 @@ class FFmpegWrapper:
                 if enabled
             ],
             "segments":self.segments,
+            "sync_offsets": self.get_session_sync_offsets(),
         }
 
         with open(session_file, "w") as file:
@@ -1775,16 +1819,16 @@ class FFmpegWrapper:
             filters.append(
                 f"[{microphone_index}:a]"
                 f"aselect='{self.get_select_expression(microphone_timing)}',"
-                f"asetpts={microphone_pts}[microphone_sync]"
+                f"asetpts={microphone_pts},volume=6dB[microphone_sync]"
             )
             filters.append(
                 f"[{system_audio_index}:a]"
                 f"aselect='{self.get_select_expression(system_audio_timing)}',"
-                f"asetpts={system_audio_pts}[system_audio_sync]"
+                f"asetpts={system_audio_pts},volume=8dB[system_audio_sync]"
             )
             filters.append(
                 "[audio_timeline][microphone_sync][system_audio_sync]"
-                "amix=inputs=3:duration=longest:normalize=1:weights='0 1 1',"
+                "amix=inputs=3:duration=longest:normalize=0:weights='0 1 1',"
                 "alimiter=limit=0.95[audio]"
             )
 
@@ -1796,7 +1840,7 @@ class FFmpegWrapper:
             filters.append(
                 f"[{microphone_index}:a]"
                 f"aselect='{self.get_select_expression(microphone_timing)}',"
-                f"asetpts={microphone_pts}[microphone_sync]"
+                f"asetpts={microphone_pts},volume=3dB[microphone_sync]"
             )
             filters.append(
                 "[audio_timeline][microphone_sync]"

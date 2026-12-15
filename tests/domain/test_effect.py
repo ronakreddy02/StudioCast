@@ -3,6 +3,7 @@ import pytest
 from uuid import UUID
 from domain.effect import Effect, EffectType
 
+# 1. Create an effect with default values
 def test_effect_creation_with_default_values():
 
     effect = Effect(effect_type=EffectType.BLUR)
@@ -11,11 +12,13 @@ def test_effect_creation_with_default_values():
     assert effect.parameters == {}
     assert isinstance(effect.id,UUID)
 
+# 2. Reject invalid effect type
 def test_effect_rejects_invalid_effect_type():
 
     with pytest.raises(TypeError):
         Effect(effect_type = "blur")
 
+# 3. Reject invalid parameter type
 def test_effect_rejects_invalid_parameter_type():
 
     with pytest.raises(TypeError):
@@ -23,6 +26,7 @@ def test_effect_rejects_invalid_parameter_type():
             effect_type = EffectType.BLUR,
             parameters = "number")
 
+# 4. Reject an invalid enabled value
 def test_effect_rejects_invalid_enabeled_type():
 
     with pytest.raises(TypeError):
@@ -32,6 +36,7 @@ def test_effect_rejects_invalid_enabeled_type():
             enabled="True"
         )
 
+# 5. Reject invalid id type
 def test_effect_rejects_invalid_id_type():
 
     with pytest.raises(TypeError):
@@ -41,6 +46,7 @@ def test_effect_rejects_invalid_id_type():
             id = "invalid-id"
         )
 
+# 6. Reject unsupported parameters name
 def test_effect_rejects_unsupported_parameters_name():
 
     with pytest.raises(ValueError):
@@ -50,6 +56,7 @@ def test_effect_rejects_unsupported_parameters_name():
             parameters = {"amount" : 30}
         )
 
+# 7. Reject a parameter with the wrong value type
 def test_effect_reject_invalid_parameter_valie_type():
 
     with pytest.raises(TypeError):
@@ -59,6 +66,7 @@ def test_effect_reject_invalid_parameter_valie_type():
             parameters = {"intensity" : "high"}
         )
 
+# 8. Reject out of range value
 def test_effect_reject_out_of_range_value():
 
     with pytest.raises(ValueError):
@@ -68,6 +76,7 @@ def test_effect_reject_out_of_range_value():
             parameters = {"intensity" : 150}
         )
 
+# 9. Reject negative blur intensity
 def test_effect_rejects_negavtive_blur_intensity():
 
     with pytest.raises(ValueError):
@@ -77,6 +86,7 @@ def test_effect_rejects_negavtive_blur_intensity():
             parameters = {"intensity" : -12}
         )
 
+# 10. Reject non-integer blur quality
 def test_effect_non_integer_blur_quality():
 
     with pytest.raises(TypeError):
@@ -86,6 +96,7 @@ def test_effect_non_integer_blur_quality():
             parameters = {"quality" : 3.6}
         )
 
+# 11. Reject blur quality below the minimum
 def test_effect_rejects_out_range_blur_quality_below_min():
 
     with pytest.raises(ValueError):
@@ -95,6 +106,7 @@ def test_effect_rejects_out_range_blur_quality_below_min():
             parameters = {"quality" : 0}
         )
 
+# 12. Reject blur quality above the maximum
 def test_effect_rejects_out_range_blur_quality_above_max():
 
     with pytest.raises(ValueError):
@@ -104,6 +116,7 @@ def test_effect_rejects_out_range_blur_quality_above_max():
             parameters = {"quality" : 11}
         )
 
+# 13. Reject out of range brightness amount
 def test_effect_rejects_out_of_range_brightness_amount():
 
     with pytest.raises(ValueError):
@@ -113,6 +126,7 @@ def test_effect_rejects_out_of_range_brightness_amount():
             parameters = {"amount" : 101}
         )
 
+# 14. Reject negative out of range brightness amount
 def test_effect_rejects_negative_out_of_range_brightness_amount():
 
     with pytest.raises(ValueError):
@@ -122,6 +136,7 @@ def test_effect_rejects_negative_out_of_range_brightness_amount():
             parameters = {"amount" : -101}
         )
 
+# 15. Reject out of range contrast amount
 def test_effect_rejects_out_of_range_contrast_amount():
 
     with pytest.raises(ValueError):
@@ -131,6 +146,7 @@ def test_effect_rejects_out_of_range_contrast_amount():
             parameters = {"amount" : 101}
         )
 
+# 16. Reject out of range contrast amount below min
 def test_effect_reject_out_of_range_contrast_amount_below_min():
 
     with pytest.raises(ValueError):
@@ -140,6 +156,7 @@ def test_effect_reject_out_of_range_contrast_amount_below_min():
             parameters = {"amount" : -103}
         )
 
+# 17. Reject NaN parameter value
 def test_rejects_nan_parameter_value():
 
     with pytest.raises(ValueError):
@@ -148,6 +165,7 @@ def test_rejects_nan_parameter_value():
             effect_type = EffectType.BLUR,
             parameters = {"intensity" : float("nan")}
         )
+# 18. Reject infinity parameter value
 def test_rejects_inf_parameter_value():
 
     with pytest.raises(ValueError):
@@ -157,6 +175,7 @@ def test_rejects_inf_parameter_value():
             parameters = {"intensity" : float("inf")}
         )
 
+# 19. Reject negative infinity parameter value
 def test_rejects__negative_inf_parameter_value():
 
     with pytest.raises(ValueError):
@@ -166,6 +185,7 @@ def test_rejects__negative_inf_parameter_value():
             parameters = {"intensity" : float("-inf")}
         )
 
+# 20. Update an existing parameter
 def test_effect_updates_exsiting_parameters():
 
     effect = Effect(
@@ -178,6 +198,7 @@ def test_effect_updates_exsiting_parameters():
     assert effect.parameters ["intensity"] == 8
     assert effect.parameters ["quality"] == 2    
 
+# 21. Add a new parameter
 def test_effect_adds_new_parameter():
 
     effect = Effect(
@@ -190,6 +211,7 @@ def test_effect_adds_new_parameter():
     assert effect.parameters["intensity"] == 5
     assert effect.parameters["quality"] == 3
 
+# 22. Reject non dictionary parameter updates
 def test_effect_rejects_non_dictionary_parameter_updates():
 
     effect = Effect(
@@ -201,6 +223,7 @@ def test_effect_rejects_non_dictionary_parameter_updates():
         effect.update_parameters("intensity")
 
 
+# 23. Reject invalid parameter update without changing existing values
 def test_effect_rejects_invalid_parameter_update_without_changing_existing_values():
 
     effect = Effect(
@@ -213,6 +236,7 @@ def test_effect_rejects_invalid_parameter_update_without_changing_existing_value
 
     assert effect.parameters == {"intensity": 5}
 
+# 24. Reject invalid parameter value without changing existing values
 def test_effect_rejects_invalid_parameter_value_without_changing_existing_values():
 
     effect = Effect(
@@ -225,6 +249,7 @@ def test_effect_rejects_invalid_parameter_value_without_changing_existing_values
 
     assert effect.parameters == {"intensity": 5}
 
+# 25. Reject out of range update without changing existing values
 def test_effect_rejects_out_of_range_update_without_changing_existing_values():
 
     effect = Effect(
@@ -237,6 +262,7 @@ def test_effect_rejects_out_of_range_update_without_changing_existing_values():
 
     assert effect.parameters == {"intensity": 50}
 
+# 26. Reject non integer quality update without changing existing values
 def test_effect_rejects_non_integer_quality_update_without_changing_existing_values():
 
     effect = Effect(
@@ -249,6 +275,7 @@ def test_effect_rejects_non_integer_quality_update_without_changing_existing_val
 
     assert effect.parameters == {"quality": 2}
 
+# 27. Reject out of range quality update without changing existing values
 def test_effect_rejects_out_of_range_quality_update_without_changing_existing_values():
 
     effect = Effect(
@@ -261,6 +288,7 @@ def test_effect_rejects_out_of_range_quality_update_without_changing_existing_va
 
     assert effect.parameters == {"quality": 5}
 
+# 28. Keep values after an empty update
 def test_effect_empty_parameter_update_preserves_existing_values():
 
     effect = Effect(
@@ -272,6 +300,7 @@ def test_effect_empty_parameter_update_preserves_existing_values():
 
     assert effect.parameters == {"intensity": 50, "quality": 5}
 
+# 29. Reject direct changes to parameters
 def test_effect_parameters_prevent_direct_modification():
 
     effect = Effect(
@@ -285,6 +314,7 @@ def test_effect_parameters_prevent_direct_modification():
     assert effect.parameters["intensity"] == 50
 
 
+# 30. Reject replacing the parameter values
 def test_effect_prevents_parameters_reassinegment():
 
     effect = Effect(

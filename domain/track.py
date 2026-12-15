@@ -11,7 +11,7 @@ class Track:
     clips: list[Clip] = field(default_factory=list)
     id: UUID = field(default_factory=uuid4)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
 
         if not isinstance(self.name, str):
             raise TypeError("Track name must be a string")

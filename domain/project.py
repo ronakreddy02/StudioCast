@@ -17,7 +17,7 @@ class Project:
     
 
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.name,str):
             raise TypeError("Name msut be a String")
 

@@ -34,18 +34,21 @@ def track():
 
 # Track Name Validation Tests
 
+# 1. Reject non-string name
 def test_track_rejects_non_string_name():
 
     with pytest.raises(TypeError):
         Track(123)
 
 
+# 2. Reject empty name
 def test_track_rejects_empty_name():
 
     with pytest.raises(ValueError):
         Track("")
 
 
+# 3. Reject whitespace name
 def test_track_rejects_whitespace_name():
 
     with pytest.raises(ValueError):
@@ -54,6 +57,7 @@ def test_track_rejects_whitespace_name():
 
 # Add Clip Tests
 
+# 4. Add a clip to the track
 def test_add_clip(track, clip):
 
     track.add_clip(clip)
@@ -62,12 +66,14 @@ def test_add_clip(track, clip):
     assert track.clips[0] is clip
 
 
+# 5. Reject an invalid clip
 def test_add_invalid_clip(track):
 
     with pytest.raises(TypeError):
         track.add_clip("sample.mp4")
 
 
+# 6. Reject a duplicate clip ID
 def test_add_duplicate_clip(track, clip):
 
     track.add_clip(clip)
@@ -86,6 +92,7 @@ def test_add_duplicate_clip(track, clip):
 
 # Remove Clip Tests
 
+# 7. Remove a clip from the track
 def test_remove_clip(track, clip):
 
     track.add_clip(clip)
@@ -97,6 +104,7 @@ def test_remove_clip(track, clip):
     assert clip not in track.clips
 
 
+# 8. Leave the track unchanged for a missing clip
 def test_remove_nonexisting_clip(track, clip):
 
     result = track.remove_clip(clip)
@@ -105,6 +113,7 @@ def test_remove_nonexisting_clip(track, clip):
     assert len(track.clips) == 0
 
 
+# 9. Keep the media asset after removing a clip
 def test_remove_clip_preserves_media_asset(track, clip):
 
     track.add_clip(clip)

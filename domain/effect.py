@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 from math import isfinite
 from types import MappingProxyType
+from collections.abc import Mapping
 
 class EffectType(Enum):
 
@@ -14,13 +15,13 @@ class EffectType(Enum):
 class Effect:
 
     effect_type : EffectType
-    parameters : dict = field( default_factory = dict )
+    parameters: Mapping[str, int | float] = field(default_factory=dict)
     enabled : bool = True
     id : UUID = field( default_factory = uuid4)
 
 
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
 
         if not isinstance(self.effect_type, EffectType):
             raise TypeError(" The effect_type must be EffectType member ")
@@ -42,7 +43,7 @@ class Effect:
 
 
     #validating parameters 
-    def _validate_parameters(self, parameters):
+    def _validate_parameters(self, parameters: Mapping[str, object]) -> None:
 
         if self.effect_type == EffectType.BLUR:
             allowed_parameters = {"intensity", "quality"}
@@ -62,7 +63,7 @@ class Effect:
 
 
     #checking the parameter values
-    def _validate_parameter_values(self, parameters):
+    def _validate_parameter_values(self, parameters: Mapping[str, object]) -> None:
 
         for parameter_name, value in parameters.items():
 
@@ -98,12 +99,12 @@ class Effect:
                 if value < -100 or value > 100:
                     raise ValueError("Contrast amount must be between -100 and 100")
 
-    def update_parameters(self, changes: dict):
+    def update_parameters(self, changes: dict[str, int | float]) -> None:
 
         if not isinstance(changes, dict):
             raise TypeError("Changes must be a dictionary")
 
-        candidate_parameters = dict(self.parameters) | changes
+        candidate_parameters: dict[str, int | float] = dict(self.parameters) | changes
 
         self._validate_parameters(candidate_parameters)
         self._validate_parameter_values(candidate_parameters)
@@ -114,7 +115,7 @@ class Effect:
             MappingProxyType(candidate_parameters)
         )
 
-    def __setattr__(self, name, value):
+    def __setattr__(self, name: str, value: object) -> None:
 
         if name == "parameters" and isinstance(
             getattr(self,"parameters",None),

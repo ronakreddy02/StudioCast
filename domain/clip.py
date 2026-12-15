@@ -27,7 +27,7 @@ class Clip:
         repr=False
     )
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
 
         if not isinstance(self.media_asset,MediaAsset):
             raise TypeError("media_asset instance must be MediaAsset ")
@@ -47,7 +47,6 @@ class Clip:
 
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             raise TypeError(f"{name} must be a number of seconds.")
-        
         if not isfinite(value) or value < 0:
             raise ValueError(f"{name} must be finite and non-negative.")
 
@@ -87,8 +86,4 @@ class Clip:
                 del self._effects[index]
                 return
 
-        raise ValueError("Effect does not exists in the clip") 
-
-    
-
-        
+        raise ValueError("Effect does not exists in the clip")

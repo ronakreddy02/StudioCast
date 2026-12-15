@@ -1,8 +1,13 @@
 import ctypes
+
+from pathlib import Path
 from app.controllers.hotkey_controller import HotkeyController
+from app.controllers.media_job_controller import MediaJobController
 from app.ui.window_selector import WindowSelector
 from app.ui.region_selector import RegionSelector
 from app.controllers.recording_controller import RecordingController
+from media.background_jobs import MediaJob, MediaJobInfo, MediaJobType
+from domain.media_asset import MediaAsset
 
 from PySide6.QtCore import QTimer, Qt, Slot, QUrl
 from PySide6.QtMultimedia import (
@@ -12,6 +17,7 @@ from PySide6.QtMultimedia import (
     QMediaDevices,
     QMediaPlayer,
 )
+
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QApplication,
@@ -20,6 +26,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QSlider,
     QSizePolicy,
@@ -115,6 +122,13 @@ class RecordingWindow(QWidget):
         # Status
         self.status = QLabel("Ready")
         self.status.setObjectName("statusLabel")
+        self.media_job_status = QLabel("")
+        self.media_job_status.setObjectName("mediaJobStatus")
+        self.media_job_progress = QProgressBar()
+        self.media_job_progress.setObjectName("mediaJobProgress")
+        self.media_job_progress.setRange(0, 100)
+        self.media_job_status.hide()
+        self.media_job_progress.hide()
         self.timer_label = QLabel("00:00:00")
         self.timer_label.setObjectName("timerLabel")
         self.timer_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -135,6 +149,8 @@ class RecordingWindow(QWidget):
 
         # Controller
         self.controller = RecordingController()
+        self.media_job_controller = MediaJobController(self)
+        self.media_job_controller.job_updated.connect(self._on_media_job_updated)
 
         # Qt Multimedia plays the finalized MP4 inside the studio monitor and
         # supplies a live camera view before recording begins.
@@ -311,7 +327,7 @@ class RecordingWindow(QWidget):
         monitor_column.addWidget(self.preview_stack, 1)
 
         playback_controls = QHBoxLayout()
-        self.playback_button = QPushButton("▶  Play saved recording")
+        self.playback_button = QPushButton("▶ Play saved recording")
         self.playback_button.setObjectName("secondaryButton")
         self.playback_button.setEnabled(False)
         self.playback_position = QSlider(Qt.Orientation.Horizontal)
@@ -337,6 +353,11 @@ class RecordingWindow(QWidget):
         monitor_column.addWidget(session_card)
         workspace.addLayout(monitor_column, 1)
         layout.addLayout(workspace, 1)
+
+        media_job_row = QHBoxLayout()
+        media_job_row.addWidget(self.media_job_status, 1)
+        media_job_row.addWidget(self.media_job_progress, 2)
+        layout.addLayout(media_job_row)
 
         # Transport controls remain familiar, with Start as the clear primary action.
         controls = QHBoxLayout()
@@ -621,6 +642,29 @@ class RecordingWindow(QWidget):
                     self.screen, self.webcam, self.microphone, self.system_audio
                 ))
                 self.monitor_mode.setText("Ready" if armed else "Idle")
+
+    @Slot(object)
+    def _on_media_job_updated(self, job_info: MediaJobInfo):
+        media_name = Path(job_info.source_path).name
+        self.media_job_progress.setValue(job_info.progress)
+        self.media_job_status.setText(
+            f"{job_info.job_type.value.title()} · {media_name} · "
+            f"{job_info.status.value}"
+        )
+        if job_info.error:
+            self.media_job_status.setText(
+                f"{job_info.job_type.value.title()} failed: {job_info.error}"
+            )
+        self.media_job_status.show()
+        self.media_job_progress.show()
+
+    def start_media_job(
+        self,
+        media_asset: MediaAsset,
+        job_type: MediaJobType,
+    ) -> MediaJob:
+        """Queue derived media work and show its progress in the window."""
+        return self.media_job_controller.submit(media_asset, job_type)
 
     @staticmethod
     def _dashboard_styles():
@@ -1090,6 +1134,8 @@ class RecordingWindow(QWidget):
         self.resume_button.setEnabled(False)
 
     def closeEvent(self, event):
+        if hasattr(self, "media_job_controller"):
+            self.media_job_controller.close(wait=False)
         if self._allow_close:
             event.accept()
             return
