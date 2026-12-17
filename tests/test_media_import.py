@@ -68,6 +68,20 @@ def test_import_media_registers_stream_metadata(tmp_path, monkeypatch):
     assert asset.sync_offset_applied is True
 
 
+def test_probe_media_returns_asset_without_project_registration(tmp_path, monkeypatch):
+    media_file = tmp_path / "new_take.mp4"
+    media_file.touch()
+    monkeypatch.setattr(
+        "media.importer.subprocess.run",
+        lambda *args, **kwargs: make_probe_result(),
+    )
+
+    asset = make_importer(tmp_path).probe_media(media_file)
+
+    assert asset.source_path == str(media_file.resolve())
+    assert asset.sync_offset_applied is True
+
+
 # 2. Apply a recording sidecar offset when it is present
 def test_import_media_applies_sidecar_offset_once(tmp_path, monkeypatch):
     media_file = tmp_path / "webcam.mkv"

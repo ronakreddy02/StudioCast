@@ -3,7 +3,7 @@ from pathlib import Path
 from media.ffmpeg import FFmpegWrapper
 
 
-def test_microphone_capture_reduces_noise_without_dynamic_normalization(
+def test_microphone_capture_reduces_noise_and_compresses_loud_phrases(
     tmp_path: Path,
 ) -> None:
     wrapper = FFmpegWrapper()
@@ -14,7 +14,7 @@ def test_microphone_capture_reduces_noise_without_dynamic_normalization(
 
     assert audio_filter == (
         "afftdn=nr=15:nf=-40,"
-        "agate=threshold=0.01:ratio=2:attack=20:release=250:range=0.25"
+        "acompressor=threshold=0.1:ratio=2:attack=20:release=250:makeup=1.5"
     )
 
 

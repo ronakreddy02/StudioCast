@@ -86,7 +86,7 @@ def test_media_processor_creates_proxy(tmp_path, monkeypatch):
 
     assert result == output
     assert output.read_bytes() == b"processed media"
-    assert "libx264" in command
+    assert "h264_qsv" in command
     assert progress[-1] == 100
 
 
@@ -131,5 +131,5 @@ def test_media_processor_creates_filmstrip_frames(tmp_path, monkeypatch):
 
     assert result == output
     assert (output / "frame_00001.jpg").read_bytes() == b"jpeg data"
-    assert "fps=1/5,scale=240:-2:flags=lanczos,format=yuvj420p" in command
+    assert "fps=1/10,scale=160:-2:flags=fast_bilinear,format=yuvj420p" in command
     assert progress[-1] == 100

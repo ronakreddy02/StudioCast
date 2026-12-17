@@ -88,33 +88,16 @@ class MediaProcessingService:
             raise MediaProcessingError("A video stream is required for a proxy.")
         
         temporary_path = _temporary_file_path(job.output_path)
-        command = self._base_command(asset, job.output_path)
-        command.extend(
-            [
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a?",
-                "-vf",
-                "scale='min(1280,iw)':-2",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "28",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "128k",
-                "-movflags",
-                "+faststart",
-                str(temporary_path),
-            ]
-        )
-
         try:
-            self._run_ffmpeg(job, command, report_progress, set_process)
+            command = self._proxy_command(job, temporary_path, "h264_qsv")
+            try:
+                self._run_ffmpeg(job, command, report_progress, set_process)
+            except MediaProcessingError:
+                if job._cancel_event.is_set():
+                    raise
+                temporary_path.unlink(missing_ok=True)
+                command = self._proxy_command(job, temporary_path, "libx264")
+                self._run_ffmpeg(job, command, report_progress, set_process)
 
             temporary_path.replace(job.output_path)
 
@@ -123,6 +106,30 @@ class MediaProcessingService:
 
             raise
         return job.output_path
+
+    def _proxy_command(
+        self,
+        job: MediaJob,
+        temporary_path: Path,
+        video_encoder: str,
+    ) -> list[str]:
+        command = self._base_command(job.media_asset, job.output_path)
+        command.extend(
+            [
+                "-map", "0:v:0",
+                "-map", "0:a?",
+                "-vf", "scale='min(960,iw)':-2:flags=fast_bilinear",
+                "-c:v", video_encoder,
+            ]
+        )
+        if video_encoder == "h264_qsv":
+            command.extend(["-b:v", "1500k"])
+        else:
+            command.extend(["-preset", "ultrafast", "-crf", "30"])
+        command.extend(
+            ["-c:a", "copy", "-movflags", "+faststart", str(temporary_path)]
+        )
+        return command
 
     def _make_waveform(
             
@@ -205,7 +212,7 @@ class MediaProcessingService:
         command.extend(
             [
                 "-vf",
-                "fps=1/5,scale=240:-2:flags=lanczos,format=yuvj420p",
+                "fps=1/10,scale=160:-2:flags=fast_bilinear,format=yuvj420p",
                 "-q:v",
                 "3",
                 str(frame_pattern),

@@ -432,6 +432,8 @@ class FFmpegWrapper:
         self.window_capture_worker = None
         self.current_region = None
         self.session_folder = None
+        self.recordings_folder = Path.home() / "Videos" / "StudioCast Recordings"
+        self.pending_recordings_folder = self.recordings_folder / ".pending"
         self.session_start_time = None
         self.session_end_time = None
         self.duration_warning = None
@@ -453,6 +455,76 @@ class FFmpegWrapper:
         # UI-selected picture-in-picture settings for final video composition.
         self.webcam_overlay_size = (240, 180)
         self.webcam_overlay_position = "bottom-right"
+        self.adaptive_fullscreen_layout = False
+        self.capture_layout_events = []
+
+    def set_camera_fullscreen_state(self, camera_fullscreen, timestamp=None):
+        """Record a layout switch against the current recording wall clock."""
+        timestamp = timestamp or datetime.now()
+        event = {
+            "time": timestamp.isoformat(),
+            "camera_fullscreen": bool(camera_fullscreen),
+        }
+        if self.capture_layout_events:
+            previous = self.capture_layout_events[-1]
+            if previous["camera_fullscreen"] == event["camera_fullscreen"]:
+                return
+        self.capture_layout_events.append(event)
+
+    def get_camera_fullscreen_windows(self):
+        """Translate recorded camera/desktop states onto the joined timeline."""
+        if not self.capture_layout_events or not self.segments:
+            return []
+
+        events = sorted(
+            (
+                datetime.fromisoformat(event["time"]),
+                bool(event["camera_fullscreen"]),
+            )
+            for event in self.capture_layout_events
+        )
+        windows = []
+        timeline_start = 0.0
+
+        for segment in self.segments:
+            start_value = segment.get("start_time")
+            end_value = segment.get("end_time")
+            if not start_value or not end_value:
+                continue
+            segment_start = datetime.fromisoformat(start_value)
+            segment_end = datetime.fromisoformat(end_value)
+            segment_duration = max(0.0, (segment_end - segment_start).total_seconds())
+            if segment_duration <= 0:
+                continue
+
+            active = False
+            for event_time, camera_fullscreen in events:
+                if event_time <= segment_start:
+                    active = camera_fullscreen
+                else:
+                    break
+
+            interval_start = 0.0
+            for event_time, camera_fullscreen in events:
+                if event_time <= segment_start or event_time >= segment_end:
+                    continue
+                offset = (event_time - segment_start).total_seconds()
+                if active:
+                    windows.append((timeline_start + interval_start, timeline_start + offset))
+                active = camera_fullscreen
+                interval_start = offset
+            if active:
+                windows.append((timeline_start + interval_start, timeline_start + segment_duration))
+            timeline_start += segment_duration
+
+        return [(start, end) for start, end in windows if end > start]
+
+    def get_camera_fullscreen_expression(self):
+        windows = self.get_camera_fullscreen_windows()
+        return "+".join(
+            f"between(t\\,{start:.6f}\\,{end:.6f})"
+            for start, end in windows
+        )
 
 
     def get_process_handle(self,process):
@@ -1476,11 +1548,10 @@ class FFmpegWrapper:
 
         #microphone audio
         command.append("-af")
-        # Reduce steady room noise and gently attenuate the mic between phrases.
-        # The soft gate leaves room for quiet speech and natural sentence tails.
+        # Reduce steady room noise and smooth louder phrases without gating speech.
         command.append(
             "afftdn=nr=15:nf=-40,"
-            "agate=threshold=0.01:ratio=2:attack=20:release=250:range=0.25"
+            "acompressor=threshold=0.1:ratio=2:attack=20:release=250:makeup=1.5"
         )
         command.append("-c:a")
         command.append("aac")
@@ -1530,16 +1601,50 @@ class FFmpegWrapper:
         filename_time = timestamp.strftime("%Y-%m-%d_%H-%M-%S")
         # Save recordings outside the repository in the user's Videos library.
         # Each timestamped folder holds final.mp4, session.json, and source MKVs.
-        recordings_folder = Path.home() / "Videos" / "StudioCast Recordings"
-        recordings_folder.mkdir(parents=True, exist_ok=True)
+        self.recordings_folder.mkdir(parents=True, exist_ok=True)
+        self.pending_recordings_folder.mkdir(parents=True, exist_ok=True)
 
-        session_folder = recordings_folder / f"recording_{filename_time}"
+        session_folder = self.pending_recordings_folder / f"recording_{filename_time}"
 
         # Do not reuse a folder from an earlier recording
         session_folder.mkdir(exist_ok=False)
 
         self.session_folder = session_folder
         return session_folder
+
+    def save_pending_session(self):
+        """Move a reviewed session from pending storage into Videos."""
+        if self.session_folder is None:
+            raise RuntimeError("There is no recording session to save")
+        pending_root = self.pending_recordings_folder.resolve()
+        source = self.session_folder.resolve()
+        if source.parent != pending_root:
+            raise ValueError("The current session is not pending review")
+        destination = self.recordings_folder / source.name
+        suffix = 2
+        while destination.exists():
+            destination = self.recordings_folder / f"{source.name}_{suffix}"
+            suffix += 1
+        source.rename(destination)
+        self.session_folder = destination
+        return destination
+
+    def discard_pending_session(self):
+        """Delete only the current session awaiting the user's decision."""
+
+        if self.session_folder is None:
+            raise RuntimeError("There is no recording session to discard")
+
+        pending_root = self.pending_recordings_folder.resolve()
+        source = self.session_folder.resolve()
+
+        if source.parent != pending_root:
+            raise ValueError("The current session is not pending review")
+
+        shutil.rmtree(source)
+        self.session_folder = None
+
+        return True
 
 
     
@@ -1605,6 +1710,8 @@ class FFmpegWrapper:
             ],
             "segments":self.segments,
             "sync_offsets": self.get_session_sync_offsets(),
+            "adaptive_fullscreen_layout": self.adaptive_fullscreen_layout,
+            "capture_layout_events": self.capture_layout_events,
         }
 
         with open(session_file, "w") as file:
@@ -1762,22 +1869,53 @@ class FFmpegWrapper:
 
             filters.append(f"[{screen_index}:v]{screen_filter}[screen_sync]")
 
-            filters.append(
-                f"[{webcam_index}:v]"
-                f"select='{self.get_select_expression(webcam_timing)}',"
-                f"setpts={webcam_pts},scale={webcam_size[0]}:{webcam_size[1]}[webcam]"
-            )
-
-            webcam_enable = self.get_overlay_enable_expression(webcam_timing)
             overlay_filter = (
                 f"overlay={overlay_x}:{overlay_y}:"
                 "eof_action=pass:repeatlast=0"
             )
+            webcam_source = (
+                f"[{webcam_index}:v]"
+                f"select='{self.get_select_expression(webcam_timing)}',"
+                f"setpts={webcam_pts}"
+            )
+            camera_fullscreen = (
+                self.adaptive_fullscreen_layout
+                and self.get_camera_fullscreen_expression()
+            )
 
-            if webcam_enable:
-                overlay_filter += f":enable='{webcam_enable}'"
-
-            filters.append(f"[screen_sync][webcam]{overlay_filter}[video]")
+            if camera_fullscreen:
+                display_width = int(self.current_region.get("width", 1920))
+                display_height = int(self.current_region.get("height", 1080))
+                display_width -= display_width % 2
+                display_height -= display_height % 2
+                camera_small_enable = f"not({camera_fullscreen})"
+                filters.append(
+                    f"{webcam_source},split=2[webcam_small_src][webcam_full_src]"
+                )
+                filters.append(
+                    f"[webcam_small_src]scale={webcam_size[0]}:{webcam_size[1]}[webcam_small]"
+                )
+                filters.append(
+                    f"[webcam_full_src]scale={display_width}:{display_height}[webcam_full]"
+                )
+                filters.append(
+                    f"[screen_sync][webcam_small]"
+                    f"{overlay_filter}:enable='{camera_small_enable}'[desktop_mode]"
+                )
+                filters.append(
+                    f"[desktop_mode][webcam_full]"
+                    f"overlay=0:0:eof_action=pass:repeatlast=0:"
+                    f"enable='{camera_fullscreen}'[video]"
+                )
+            else:
+                filters.append(
+                    f"{webcam_source},"
+                    f"scale={webcam_size[0]}:{webcam_size[1]}[webcam]"
+                )
+                webcam_enable = self.get_overlay_enable_expression(webcam_timing)
+                if webcam_enable:
+                    overlay_filter += f":enable='{webcam_enable}'"
+                filters.append(f"[screen_sync][webcam]{overlay_filter}[video]")
 
         elif self.record_webcam:
             webcam_padding = self.get_video_padding_duration(
@@ -1942,6 +2080,7 @@ class FFmpegWrapper:
         self.processes = []
         self.process_details = {}
         self.window_capture_worker = None
+        self.capture_layout_events = []
         self.duration_warning = None
         self.start_error = None
         self.segment_index = 1
@@ -2095,11 +2234,25 @@ class FFmpegWrapper:
 
         # Stop captures, join source segments, and create the final video
         window_process = None
-
+        window_stop_error = None
         if self.window_capture_worker is not None:
 
             window_process = self.window_capture_worker.process
-            self.window_capture_worker.stop()
+            try:
+                self.window_capture_worker.stop()
+            except Exception as error:
+                window_stop_error = error
+                print(f"Window capture could not stop cleanly: {error}")
+                if window_process is not None and window_process.poll() is None:
+                    try:
+                        window_process.terminate()
+                        try:
+                            window_process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            window_process.kill()
+                            window_process.wait()
+                    except OSError as stop_error:
+                        print(f"Could not close the window encoder: {stop_error}")
             self.window_capture_worker = None
 
         if self.processes:
@@ -2110,11 +2263,25 @@ class FFmpegWrapper:
                     continue
 
                 if process.poll() is None and process.stdin:
-                    process.stdin.write(b"q\n")
-                    process.stdin.flush()
+                    try:
+                        process.stdin.write(b"q\n")
+                        process.stdin.flush()
+                    except (OSError, ValueError):
+                        pass
 
             for process in self.processes:
-                process.wait()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    try:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                    except OSError as error:
+                        print(f"Could not close capture process: {error}")
             self.processes.clear()
 
 
@@ -2122,6 +2289,14 @@ class FFmpegWrapper:
         if self.segments and self.segments[-1]["end_time"] is None:
             self.segments[-1]["end_time"] = self.session_end_time.isoformat()
         self.save_session_info()
+
+        if window_stop_error is not None:
+            print(
+                "Window capture failed to finalize; other capture files were "
+                "stopped and kept for recovery."
+            )
+            return False
+
         sources = {
             "screen": self.record_screen,
             "webcam": self.record_webcam,

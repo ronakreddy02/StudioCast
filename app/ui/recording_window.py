@@ -3,6 +3,7 @@ import ctypes
 from pathlib import Path
 from app.controllers.hotkey_controller import HotkeyController
 from app.controllers.media_job_controller import MediaJobController
+from app.controllers.project_controller import ProjectController
 from app.ui.window_selector import WindowSelector
 from app.ui.region_selector import RegionSelector
 from app.controllers.recording_controller import RecordingController
@@ -34,6 +35,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QMessageBox,
+    QFileDialog,
+    QInputDialog,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QMenu,
+    QScrollArea,
 )
 
 
@@ -114,6 +121,10 @@ class RecordingWindow(QWidget):
         ):
             button.setMinimumHeight(40)
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.record_video.setToolTip("Start recording · Ctrl+Alt+R")
+        self.stop_video.setToolTip("Stop recording · Ctrl+Alt+S")
+        self.pause_button.setToolTip("Pause recording · Ctrl+Alt+P")
+        self.resume_button.setToolTip("Resume recording · Ctrl+Alt+U")
 
         self.stop_video.setEnabled(False)
         self.pause_button.setEnabled(False)
@@ -129,6 +140,8 @@ class RecordingWindow(QWidget):
         self.media_job_progress.setRange(0, 100)
         self.media_job_status.hide()
         self.media_job_progress.hide()
+        self.media_jobs = []
+        self._submitted_media_jobs = set()
         self.timer_label = QLabel("00:00:00")
         self.timer_label.setObjectName("timerLabel")
         self.timer_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -149,6 +162,7 @@ class RecordingWindow(QWidget):
 
         # Controller
         self.controller = RecordingController()
+        self.project_controller = ProjectController(self)
         self.media_job_controller = MediaJobController(self)
         self.media_job_controller.job_updated.connect(self._on_media_job_updated)
 
@@ -159,6 +173,9 @@ class RecordingWindow(QWidget):
         self.media_player.setAudioOutput(self.audio_output)
         self.live_preview_timer = QTimer(self)
         self.live_preview_timer.setInterval(200)
+        self.layout_timer = QTimer(self)
+        self.layout_timer.setInterval(150)
+        self.layout_timer.timeout.connect(self._record_capture_layout_state)
 
         # Global keyboard shortcuts
         self.hotkeys = HotkeyController()
@@ -194,6 +211,18 @@ class RecordingWindow(QWidget):
         subtitle.setObjectName("subtitle")
         heading_stack.addWidget(subtitle)
         header.addLayout(heading_stack, 1)
+        self.new_project_button = QPushButton("New project")
+        self.open_project_button = QPushButton("Open")
+        self.save_project_button = QPushButton("Save")
+        self.import_media_button = QPushButton("Import media")
+        import_menu = QMenu(self.import_media_button)
+        import_files_action = import_menu.addAction("Import media files…")
+        import_session_action = import_menu.addAction("Import recorded session…")
+        self.import_media_button.setMenu(import_menu)
+        for button in (self.new_project_button, self.open_project_button,
+                       self.save_project_button, self.import_media_button):
+            button.setObjectName("secondaryButton")
+            header.addWidget(button)
         header.addWidget(self.status, 0, Qt.AlignmentFlag.AlignRight)
         layout.addLayout(header)
 
@@ -202,7 +231,7 @@ class RecordingWindow(QWidget):
         workspace.setSpacing(16)
         source_panel = QFrame()
         source_panel.setObjectName("panel")
-        source_panel.setFixedWidth(270)
+        source_panel.setMinimumWidth(270)
         source_panel_layout = QVBoxLayout(source_panel)
         source_panel_layout.setContentsMargins(16, 16, 16, 16)
         source_panel_layout.setSpacing(10)
@@ -253,7 +282,12 @@ class RecordingWindow(QWidget):
         webcam_layout.addWidget(self.webcam_position)
         source_panel_layout.addWidget(webcam_card)
         source_panel_layout.addStretch(1)
-        workspace.addWidget(source_panel)
+        source_scroll = QScrollArea()
+        source_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        source_scroll.setWidgetResizable(True)
+        source_scroll.setFixedWidth(286)
+        source_scroll.setWidget(source_panel)
+        workspace.addWidget(source_scroll)
 
         monitor_column = QVBoxLayout()
         monitor_column.setSpacing(14)
@@ -330,9 +364,21 @@ class RecordingWindow(QWidget):
         self.playback_button = QPushButton("▶ Play saved recording")
         self.playback_button.setObjectName("secondaryButton")
         self.playback_button.setEnabled(False)
+        self.live_preview_button = QPushButton("Show live previews")
+        self.live_preview_button.setObjectName("secondaryButton")
+        self.live_preview_button.setEnabled(False)
+        self.save_recording_button = QPushButton("Save Recording")
+        self.save_recording_button.setObjectName("primaryButton")
+        self.save_recording_button.hide()
+        self.delete_session_button = QPushButton("Delete Session")
+        self.delete_session_button.setObjectName("stopButton")
+        self.delete_session_button.hide()
         self.playback_position = QSlider(Qt.Orientation.Horizontal)
         self.playback_position.setRange(0, 0)
         playback_controls.addWidget(self.playback_button)
+        playback_controls.addWidget(self.live_preview_button)
+        playback_controls.addWidget(self.save_recording_button)
+        playback_controls.addWidget(self.delete_session_button)
         playback_controls.addWidget(self.playback_position, 1)
         monitor_column.addLayout(playback_controls)
 
@@ -354,6 +400,23 @@ class RecordingWindow(QWidget):
         workspace.addLayout(monitor_column, 1)
         layout.addLayout(workspace, 1)
 
+        self.project_name_label = QLabel("Project: Untitled Project")
+        self.project_name_label.setObjectName("sectionTitle")
+        self.media_list = QTreeWidget()
+        self.media_list.setHeaderLabels(("Imported session and media", "Details"))
+        self.media_list.setMaximumHeight(132)
+        self.media_list.setMinimumHeight(84)
+        self.media_list.hide()
+        self.cancel_media_jobs_button = QPushButton("Cancel media jobs")
+        self.cancel_media_jobs_button.setObjectName("secondaryButton")
+        self.cancel_media_jobs_button.setEnabled(False)
+        self.cancel_media_jobs_button.hide()
+        project_media_row = QHBoxLayout()
+        project_media_row.addWidget(self.project_name_label)
+        project_media_row.addWidget(self.media_list, 1)
+        project_media_row.addWidget(self.cancel_media_jobs_button)
+        layout.addLayout(project_media_row)
+
         media_job_row = QHBoxLayout()
         media_job_row.addWidget(self.media_job_status, 1)
         media_job_row.addWidget(self.media_job_progress, 2)
@@ -368,7 +431,11 @@ class RecordingWindow(QWidget):
         controls.addWidget(self.stop_video, 1)
         layout.addLayout(controls)
 
-        footer = QLabel("Recordings are saved under Videos / StudioCast Recordings.")
+        footer = QLabel(
+            "Hotkeys: Ctrl+Alt+R = Start · Ctrl+Alt+S = Stop · "
+            "Ctrl+Alt+P = Pause · Ctrl+Alt+U = Resume  |  "
+            "Recordings are saved under Videos / StudioCast Recordings."
+        )
         footer.setObjectName("footerText")
         layout.addWidget(footer, 0, Qt.AlignmentFlag.AlignRight)
 
@@ -399,11 +466,27 @@ class RecordingWindow(QWidget):
         self.area.currentTextChanged.connect(self._on_area_changed)
         self.live_preview_timer.timeout.connect(self._update_live_preview)
         self.playback_button.clicked.connect(self._toggle_playback)
+        self.live_preview_button.clicked.connect(self._show_live_previews)
+        self.save_recording_button.clicked.connect(self._save_recording_session)
+        self.delete_session_button.clicked.connect(self._delete_recording_session)
+        self.media_list.itemDoubleClicked.connect(
+            lambda item, _column: self._open_project_media(item)
+        )
         self.media_player.playbackStateChanged.connect(self._on_playback_state_changed)
         self.media_player.positionChanged.connect(self.playback_position.setValue)
         self.media_player.durationChanged.connect(self._on_media_duration_changed)
         self.playback_position.sliderMoved.connect(self.media_player.setPosition)
         self.media_player.errorOccurred.connect(self._on_media_error)
+        self.new_project_button.clicked.connect(self._new_project)
+        self.open_project_button.clicked.connect(self._open_project)
+        self.save_project_button.clicked.connect(self._save_project)
+        import_files_action.triggered.connect(self._import_media)
+        import_session_action.triggered.connect(self._import_session)
+        self.cancel_media_jobs_button.clicked.connect(self._cancel_media_jobs)
+        self.project_controller.media_imported.connect(self._on_media_imported)
+        self.project_controller.media_prepared.connect(self._on_media_prepared)
+        self.project_controller.import_failed.connect(self._on_project_error)
+        self.project_controller.import_finished.connect(self._on_import_finished)
         self._set_status("Ready", "ready")
         self._refresh_input_summary()
         self.webcam.toggled.connect(self._update_webcam_controls)
@@ -413,6 +496,184 @@ class RecordingWindow(QWidget):
         self._apply_webcam_settings()
         self.screen.toggled.connect(self._update_screen_preview_state)
         self._update_screen_preview_state(self.screen.isChecked())
+
+    def _new_project(self):
+        name, accepted = QInputDialog.getText(self, "New project", "Project name")
+        if not accepted or not name.strip():
+            return
+        if self.project_controller._thread is not None:
+            self._on_project_error("Wait for media import to finish before changing projects.")
+            return
+        if self.project_controller.project.media_assets:
+            answer = QMessageBox.question(
+                self, "Start a new project?",
+                "The current project has media. Continue and close it? Save it first if needed.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.project_controller.new_project(name.strip())
+        self._refresh_project_media()
+
+    def _open_project(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open StudioCast project", "", "StudioCast project (*.scproj)"
+        )
+        if not path:
+            return
+        if self.project_controller._thread is not None:
+            self._on_project_error("Wait for media import to finish before changing projects.")
+            return
+        if self.project_controller.project.media_assets:
+            answer = QMessageBox.question(
+                self, "Open another project?",
+                "The current project has media. Save it first if needed, then continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            self.project_controller.open_project(path)
+            self._refresh_project_media()
+        except (OSError, ValueError) as error:
+            self._on_project_error(str(error))
+
+    def _save_project(self):
+        if self.project_controller._thread is not None:
+            self._on_project_error("Wait for media import to finish before saving the project.")
+            return
+        path = self.project_controller.file_path
+        if path is None:
+            selected, _ = QFileDialog.getSaveFileName(
+                self, "Save StudioCast project", "", "StudioCast project (*.scproj)"
+            )
+            if not selected:
+                return
+            path = selected if selected.lower().endswith(".scproj") else selected + ".scproj"
+        try:
+            saved_path = self.project_controller.save(path)
+            self._set_status(f"Project saved: {saved_path.name}", "ready")
+        except (OSError, ValueError) as error:
+            self._on_project_error(str(error))
+
+    def _import_media(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Import recorded media", "",
+            "Media files (*.mp4 *.mkv *.mov *.avi *.wav *.mp3 *.m4a);;All files (*.*)",
+        )
+        if not paths:
+            return
+        self._start_media_import(paths)
+
+    def _import_session(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choose recorded session folder", str(Path.home() / "Videos")
+        )
+        if not folder:
+            return
+        supported = {".mp4", ".mkv", ".mov", ".avi", ".wav", ".mp3", ".m4a"}
+        paths = [
+            str(path) for path in sorted(Path(folder).iterdir())
+            if path.is_file() and path.suffix.lower() in supported
+        ]
+        if not paths:
+            self._on_project_error("No supported audio or video files were found in that session folder.")
+            return
+        self._start_media_import(paths)
+
+    def _start_media_import(self, paths):
+        self.import_media_button.setEnabled(False)
+        self._set_status("Probing media in background...", "ready")
+        try:
+            self.project_controller.import_files(paths)
+        except RuntimeError as error:
+            self.import_media_button.setEnabled(True)
+            self._on_project_error(str(error))
+
+    @Slot(object)
+    def _on_media_imported(self, asset):
+        self._refresh_project_media()
+        self._queue_media_jobs(asset)
+
+    @Slot(object)
+    def _on_media_prepared(self, asset):
+        # New recordings get their cache without being added to the active project.
+        self._queue_media_jobs(asset)
+
+    def _queue_media_jobs(self, asset):
+        jobs = []
+        if asset.width and asset.height:
+            jobs.extend((MediaJobType.PROXY, MediaJobType.FILMSTRIP))
+        if asset.audio_codec:
+            jobs.append(MediaJobType.WAVEFORM)
+        for job_type in jobs:
+            key = (str(asset.id), job_type)
+            if key not in self._submitted_media_jobs:
+                self._submitted_media_jobs.add(key)
+                self.media_jobs.append(self.start_media_job(asset, job_type))
+        active_jobs = any(
+            job.snapshot().status.value in ("queued", "running")
+            for job in self.media_jobs
+        )
+        self.cancel_media_jobs_button.setEnabled(active_jobs)
+        self.cancel_media_jobs_button.setVisible(active_jobs)
+
+    def _refresh_project_media(self):
+        project = self.project_controller.project
+        self.project_name_label.setText(f"Project: {project.name}")
+        self.media_list.clear()
+        self.media_list.setVisible(bool(project.media_assets))
+        self._submitted_media_jobs.clear()
+        self.media_jobs.clear()
+        sessions = {}
+        for asset in project.media_assets:
+            session_key = str(Path(asset.source_path).parent)
+            session_item = sessions.get(session_key)
+            if session_item is None:
+                session_item = QTreeWidgetItem([Path(session_key).name, "Recording session"])
+                session_item.setData(0, Qt.ItemDataRole.UserRole, None)
+                self.media_list.addTopLevelItem(session_item)
+                sessions[session_key] = session_item
+            details = f"{asset.duration:.1f}s"
+            if asset.width and asset.height:
+                details += f" · {asset.width}×{asset.height}"
+            if asset.frame_rate:
+                details += f" · {asset.frame_rate:.3g} fps"
+            if asset.audio_codec:
+                details += f" · audio {asset.audio_codec}"
+            filename = Path(asset.source_path).stem
+            if filename.casefold() == "final":
+                role = "Finished video"
+            elif filename.rsplit("_", 1)[-1].isdigit():
+                role = "Capture segment"
+            else:
+                role = "Source track"
+            media_item = QTreeWidgetItem(
+                session_item, [f"{asset.name} · {role}", details]
+            )
+            media_item.setData(0, Qt.ItemDataRole.UserRole, asset.source_path)
+            media_item.setToolTip(0, asset.source_path)
+            media_item.setToolTip(1, asset.source_path)
+        self.media_list.expandAll()
+
+    def _cancel_media_jobs(self):
+        for job in self.media_jobs:
+            if not job.wait(0):
+                self.media_job_controller.cancel(job)
+
+    @Slot(str)
+    def _on_project_error(self, message):
+        QMessageBox.warning(self, "StudioCast", message)
+
+    @Slot()
+    def _on_import_finished(self):
+        self.import_media_button.setEnabled(True)
+        self.project_name_label.setText(
+            f"Project: {self.project_controller.project.name}"
+        )
+        self._set_status("Media import finished.", "ready")
 
     @staticmethod
     def _section_heading(title, description):
@@ -579,7 +840,7 @@ class RecordingWindow(QWidget):
         return applied
 
     def _open_saved_recording(self):
-        # Finalization keeps the MP4 at the session folder's final.mp4 path.
+        # The finished session stays pending until the user saves or deletes it.
         session_folder = self.controller.wrapper.session_folder
         if session_folder is None:
             return
@@ -589,8 +850,91 @@ class RecordingWindow(QWidget):
         self.media_player.setSource(QUrl.fromLocalFile(str(video_path.resolve())))
         self.preview_stack.setCurrentWidget(self.video_widget)
         self.playback_button.setEnabled(True)
+        self.live_preview_button.setEnabled(True)
+        self.save_recording_button.show()
+        self.delete_session_button.show()
         self.playback_button.setText("❚❚  Pause playback")
         self.media_player.play()
+
+    def _save_recording_session(self):
+        current_path = self.controller.wrapper.session_folder
+        self.media_player.stop()
+        self.media_player.setSource(QUrl())
+        try:
+            saved_folder = self.controller.wrapper.save_pending_session()
+        except (OSError, RuntimeError, ValueError) as error:
+            self._on_project_error(f"Could not save recording: {error}")
+            return
+        self.save_recording_button.hide()
+        self.delete_session_button.hide()
+        if current_path is not None:
+            saved_video = saved_folder / "final.mp4"
+            self.media_player.setSource(QUrl.fromLocalFile(str(saved_video.resolve())))
+            self.preview_stack.setCurrentWidget(self.video_widget)
+        self._set_status(f"Recording saved to {saved_folder}", "ready")
+        supported = {".mp4", ".mkv", ".mov", ".avi", ".wav", ".mp3", ".m4a"}
+        session_paths = [
+            str(path) for path in sorted(saved_folder.iterdir())
+            if path.is_file() and path.suffix.lower() in supported
+        ]
+        try:
+            self.project_controller.prepare_files(session_paths)
+            self.import_media_button.setEnabled(False)
+            self._set_status(
+                "Recording saved; preparing background assets...",
+                "ready",
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            self._on_project_error(
+                f"Recording was saved, but background preparation could not start: {error}"
+            )
+
+    def _delete_recording_session(self):
+        answer = QMessageBox.question(
+            self,
+            "Delete recording session?",
+            "This will permanently delete the reviewed video and its source files.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.media_player.stop()
+        self.media_player.setSource(QUrl())
+        try:
+            self.controller.wrapper.discard_pending_session()
+        except (OSError, RuntimeError, ValueError) as error:
+            self._on_project_error(f"Could not delete recording: {error}")
+            return
+        self.save_recording_button.hide()
+        self.delete_session_button.hide()
+        self.preview_stack.setCurrentWidget(self.preview_stack.widget(0))
+        self.live_preview_button.setEnabled(False)
+        self.playback_button.setEnabled(False)
+        self._set_status("Recording session deleted.", "ready")
+
+    @Slot(object)
+    def _open_project_media(self, item):
+        source_path = item.data(0, Qt.ItemDataRole.UserRole)
+        if not source_path:
+            return
+        path = Path(source_path)
+        if not path.is_file():
+            self._on_project_error(f"Media file could not be found: {path}")
+            return
+        self.media_player.stop()
+        self.media_player.setSource(QUrl.fromLocalFile(str(path.resolve())))
+        self.preview_stack.setCurrentWidget(self.video_widget)
+        self.playback_button.setEnabled(True)
+        self.live_preview_button.setEnabled(True)
+        self.media_player.play()
+        self._set_status(f"Playing {path.name}", "ready")
+
+    def _show_live_previews(self):
+        self.media_player.stop()
+        self.preview_stack.setCurrentWidget(self.preview_stack.widget(0))
+        self.live_preview_button.setEnabled(False)
+        self.playback_button.setText("▶ Play saved recording")
 
     def _toggle_playback(self):
         if self.media_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
@@ -603,7 +947,10 @@ class RecordingWindow(QWidget):
         if state == QMediaPlayer.PlaybackState.PlayingState:
             self.playback_button.setText("❚❚  Pause playback")
         else:
-            self.playback_button.setText("▶  Play saved recording")
+            if self.live_preview_button.isEnabled():
+                self.playback_button.setText("▶  Resume playback")
+            else:
+                self.playback_button.setText("▶  Play saved recording")
 
     @Slot(int)
     def _on_media_duration_changed(self, duration):
@@ -657,6 +1004,12 @@ class RecordingWindow(QWidget):
             )
         self.media_job_status.show()
         self.media_job_progress.show()
+        active_jobs = any(
+            job.snapshot().status.value in ("queued", "running")
+            for job in self.media_jobs
+        )
+        self.cancel_media_jobs_button.setEnabled(active_jobs)
+        self.cancel_media_jobs_button.setVisible(active_jobs)
 
     def start_media_job(
         self,
@@ -833,6 +1186,13 @@ class RecordingWindow(QWidget):
             print("Recording or finalization already in progress")
             return
 
+        if self.save_recording_button.isVisible():
+            self._set_status(
+                "Save or delete the reviewed recording before starting another.",
+                "error",
+            )
+            return
+
         record_screen = self.screen.isChecked()
         record_webcam = self.webcam.isChecked()
         record_microphone = self.microphone.isChecked()
@@ -911,6 +1271,9 @@ class RecordingWindow(QWidget):
                 return
         # Start recording
         self._capture_failure = None
+        self.controller.wrapper.adaptive_fullscreen_layout = (
+            area == "Full Screen" and record_screen and record_webcam
+        )
 
         # Exclude the control window before FFmpeg starts desktop capture so the
         # preview and resulting screen recording do not show recursive controls.
@@ -948,6 +1311,9 @@ class RecordingWindow(QWidget):
         self.is_recording = True
         self.is_paused = False
         self.elapsed_time = 0
+        if self.controller.wrapper.adaptive_fullscreen_layout:
+            self._record_capture_layout_state()
+            self.layout_timer.start()
 
         self.timer_label.setText("00:00:00")
         self.timer.start(1000)
@@ -963,6 +1329,16 @@ class RecordingWindow(QWidget):
         self.stop_video.setEnabled(True)
         self.pause_button.setEnabled(True)
         self.resume_button.setEnabled(False)
+
+    def _record_capture_layout_state(self):
+        """Use camera full screen in StudioCast; overlay it over desktop otherwise."""
+        if not self.is_recording or self.is_paused:
+            return
+        foreground = ctypes.windll.user32.GetForegroundWindow()
+        studio_window = int(self.window().winId())
+        self.controller.wrapper.set_camera_fullscreen_state(
+            int(foreground) == studio_window
+        )
 
     def select_region(self):
         self.region_selector = RegionSelector()
@@ -1009,6 +1385,7 @@ class RecordingWindow(QWidget):
 
         # Stop the recording timer
         self.timer.stop()
+        self.layout_timer.stop()
         self.process_monitor_timer.stop()
         self.live_preview_timer.stop()
         self.media_player.stop()
@@ -1041,14 +1418,14 @@ class RecordingWindow(QWidget):
 
         elif result and self.controller.wrapper.duration_warning:
             self._set_status(
-                "Recording saved, but "
+                "Recording ready for review, but "
                 f"{self.controller.wrapper.duration_warning}", "ready"
             )
 
 
         elif result:
 
-            self._set_status("Recording saved successfully.", "ready")
+            self._set_status("Review recording, then save or delete the session.", "ready")
 
         else:
 
@@ -1079,7 +1456,6 @@ class RecordingWindow(QWidget):
 
         if self._close_after_finalization:
             self._close_after_finalization = False
-            self._allow_close = True
             QTimer.singleShot(0, self.close)
 
     @Slot(str, str)
@@ -1096,6 +1472,7 @@ class RecordingWindow(QWidget):
 
         self.controller.pause_recording()
         self.is_paused = True
+        self.layout_timer.stop()
 
         self.timer.stop()
         self.process_monitor_timer.stop()
@@ -1124,6 +1501,10 @@ class RecordingWindow(QWidget):
 
         self.is_paused = False
 
+        if self.controller.wrapper.adaptive_fullscreen_layout:
+            self._record_capture_layout_state()
+            self.layout_timer.start()
+
         self.timer.start(1000)
         self.process_monitor_timer.start(1000)
         if self.screen.isChecked():
@@ -1134,9 +1515,50 @@ class RecordingWindow(QWidget):
         self.resume_button.setEnabled(False)
 
     def closeEvent(self, event):
-        if hasattr(self, "media_job_controller"):
-            self.media_job_controller.close(wait=False)
+        if self.save_recording_button.isVisible():
+            choice = QMessageBox(self)
+            choice.setWindowTitle("Unsaved recording")
+            choice.setText("Save or delete the reviewed recording before closing.")
+            save_action = choice.addButton(
+                "Save Recording", QMessageBox.ButtonRole.AcceptRole
+            )
+            delete_action = choice.addButton(
+                "Delete Session", QMessageBox.ButtonRole.DestructiveRole
+            )
+            choice.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            choice.exec()
+            if choice.clickedButton() is save_action:
+                self.media_player.stop()
+                self.media_player.setSource(QUrl())
+                try:
+                    self.controller.wrapper.save_pending_session()
+                except (OSError, RuntimeError, ValueError) as error:
+                    self._on_project_error(f"Could not save recording: {error}")
+                    event.ignore()
+                    return
+            elif choice.clickedButton() is delete_action:
+                answer = QMessageBox.question(
+                    self,
+                    "Delete recording session?",
+                    "This will permanently delete the reviewed video and its source files.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    event.ignore()
+                    return
+                try:
+                    self.controller.wrapper.discard_pending_session()
+                except (OSError, RuntimeError, ValueError) as error:
+                    self._on_project_error(f"Could not delete recording: {error}")
+                    event.ignore()
+                    return
+            else:
+                event.ignore()
+                return
         if self._allow_close:
+            if hasattr(self, "media_job_controller"):
+                self.media_job_controller.close(wait=False)
             event.accept()
             return
 
@@ -1163,4 +1585,6 @@ class RecordingWindow(QWidget):
             event.ignore()
             return
 
+        if hasattr(self, "media_job_controller"):
+            self.media_job_controller.close(wait=False)
         event.accept()

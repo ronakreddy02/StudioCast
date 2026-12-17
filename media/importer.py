@@ -34,7 +34,6 @@ class MediaImporter:
             raise TypeError("project must be a Project instance")
 
         path = Path(file_path).expanduser().resolve()
-
         if not path.is_file():
             raise FileNotFoundError(f"Media file was not found: {path}")
 
@@ -43,14 +42,18 @@ class MediaImporter:
         if existing is not None:
             return existing
 
-        probe = self._probe(path)
-        asset = self._make_asset(path, probe)
-        offset = self._read_sync_offset(path)
-        asset.sync_offset_seconds = offset
-        asset.sync_offset_applied = True
-
+        asset = self.probe_media(path)
         project.add_media_asset(asset)
+        return asset
 
+    def probe_media(self, file_path: str | Path) -> MediaAsset:
+        """Read media metadata without registering it with a project."""
+        path = Path(file_path).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"Media file was not found: {path}")
+        asset = self._make_asset(path, self._probe(path))
+        asset.sync_offset_seconds = self._read_sync_offset(path)
+        asset.sync_offset_applied = True
         return asset
 
     def _probe(self, path: Path) -> dict[str, Any]:
