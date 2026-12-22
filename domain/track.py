@@ -10,6 +10,8 @@ class Track:
     name: str
     clips: list[Clip] = field(default_factory=list)
     id: UUID = field(default_factory=uuid4)
+    is_muted : bool = False
+    is_locked : bool = False
 
     def __post_init__(self) -> None:
 
