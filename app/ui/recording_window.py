@@ -9,6 +9,7 @@ from app.ui.region_selector import RegionSelector
 from app.controllers.recording_controller import RecordingController
 from media.background_jobs import MediaJob, MediaJobInfo, MediaJobType
 from domain.media_asset import MediaAsset
+from app.ui.timeline.timeline_widget import TimelineWidget
 
 from PySide6.QtCore import QTimer, Qt, Slot, QUrl
 from PySide6.QtMultimedia import (
@@ -83,9 +84,9 @@ class RecordingWindow(QWidget):
 
         # Window
         self.setWindowTitle("StudioCast")
-        self.resize(1180, 780)
         self.setMinimumSize(960, 680)
         self.setObjectName("recordingWindow")
+        self.showMaximized()
 
         # Heading
         self.title = QLabel("StudioCast")
@@ -166,6 +167,11 @@ class RecordingWindow(QWidget):
         self.media_job_controller = MediaJobController(self)
         self.media_job_controller.job_updated.connect(self._on_media_job_updated)
 
+        self.timeline_widget = TimelineWidget(self)
+        self.timeline_widget.set_timeline(
+            self.project_controller.project.timeline
+        )
+
         # Qt Multimedia plays the finalized MP4 inside the studio monitor and
         # supplies a live camera view before recording begins.
         self.media_player = QMediaPlayer(self)
@@ -220,7 +226,7 @@ class RecordingWindow(QWidget):
         import_session_action = import_menu.addAction("Import recorded session…")
         self.import_media_button.setMenu(import_menu)
         for button in (self.new_project_button, self.open_project_button,
-                       self.save_project_button, self.import_media_button):
+                self.save_project_button, self.import_media_button):
             button.setObjectName("secondaryButton")
             header.addWidget(button)
         header.addWidget(self.status, 0, Qt.AlignmentFlag.AlignRight)
@@ -399,6 +405,9 @@ class RecordingWindow(QWidget):
         monitor_column.addWidget(session_card)
         workspace.addLayout(monitor_column, 1)
         layout.addLayout(workspace, 1)
+        
+        # Timeline editor
+        layout.addWidget(self.timeline_widget, 2)
 
         self.project_name_label = QLabel("Project: Untitled Project")
         self.project_name_label.setObjectName("sectionTitle")
@@ -514,6 +523,11 @@ class RecordingWindow(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.project_controller.new_project(name.strip())
+
+        self.timeline_widget.set_timeline(
+            self.project_controller.project.timeline
+        )
+
         self._refresh_project_media()
 
     def _open_project(self):
@@ -536,6 +550,11 @@ class RecordingWindow(QWidget):
                 return
         try:
             self.project_controller.open_project(path)
+
+            self.timeline_widget.set_timeline(
+                self.project_controller.project.timeline
+            )
+
             self._refresh_project_media()
         except (OSError, ValueError) as error:
             self._on_project_error(str(error))
