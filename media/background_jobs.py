@@ -192,6 +192,10 @@ class MediaJobQueue:
                     if not job._done_event.is_set():
                         job.cancel()
 
+            # The window can close while the active job is finishing. Stop UI
+            # notifications before allowing its Qt signal owner to be deleted.
+            self.on_update = None
+
             self._jobs.put(None)
 
         if wait:
@@ -262,9 +266,9 @@ class MediaJobQueue:
         return update
 
     def _notify(self, job: MediaJob) -> None:
-        
-        if self.on_update is not None:
-            self.on_update(job.snapshot())
+        with self._lock:
+            if self.on_update is not None:
+                self.on_update(job.snapshot())
 
 
 class JobCancelled(Exception):

@@ -27,6 +27,76 @@ def _valid_time(name: str, value: float) -> None:
         raise ValueError(f"{name} must be finite and non-negative")
 
 
+def _ensure_track_unlocked(track: Track) -> None:
+    if track.is_locked:
+        raise PermissionError("Cannot edit a locked Track")
+
+
+class CommandGroup(EditCommand):
+    """Apply related timeline edits as one undoable operation."""
+
+    def __init__(self, commands: list[EditCommand]):
+        if not commands:
+            raise ValueError("commands must not be empty")
+        self.commands = commands
+        self._applied = 0
+
+    def execute(self) -> None:
+        self._applied = 0
+        try:
+            for command in self.commands:
+                command.execute()
+                self._applied += 1
+        except Exception:
+            for command in reversed(self.commands[:self._applied]):
+                command.undo()
+            self._applied = 0
+            raise
+
+    def undo(self) -> None:
+        for command in reversed(self.commands[:self._applied]):
+            command.undo()
+        self._applied = 0
+
+
+class SetTrackMuteCommand(EditCommand):
+    """Change a track's mute state through the edit history."""
+
+    def __init__(self, track: Track, is_muted: bool):
+        if not isinstance(track, Track):
+            raise TypeError("track must be a Track instance")
+        if not isinstance(is_muted, bool):
+            raise TypeError("is_muted must be a boolean")
+        self.track = track
+        self.is_muted = is_muted
+        self.old_value = track.is_muted
+
+    def execute(self) -> None:
+        self.track.is_muted = self.is_muted
+
+    def undo(self) -> None:
+        self.track.is_muted = self.old_value
+
+
+class SetTrackLockCommand(EditCommand):
+    """Change a track's lock state through the edit history."""
+
+    def __init__(self, track: Track, is_locked: bool):
+        if not isinstance(track, Track):
+            raise TypeError("track must be a Track instance")
+        if not isinstance(is_locked, bool):
+            raise TypeError("is_locked must be a boolean")
+        self.track = track
+        self.is_locked = is_locked
+        self.old_value = track.is_locked
+
+    def execute(self) -> None:
+        self.track.is_locked = self.is_locked
+
+    def undo(self) -> None:
+        self.track.is_locked = self.old_value
+
+
 class SplitClipCommand(EditCommand):
     """Replace one clip with two clips at a timeline position."""
 
@@ -64,6 +134,7 @@ class SplitClipCommand(EditCommand):
 
     def execute(self) -> None:
         index = _clip_index(self.track, self.clip)
+        _ensure_track_unlocked(self.track)
         if not self.clip.timeline_position < self.split_position < self.clip.timeline_end:
             raise ValueError("split position must be inside the clip")
 
@@ -121,6 +192,7 @@ class TrimClipCommand(EditCommand):
 
     def execute(self) -> None:
         _clip_index(self.track, self.clip)
+        _ensure_track_unlocked(self.track)
         self.clip.timeline_position = self.timeline_position
         self.clip.source_in = self.source_in
         self.clip.source_out = self.source_out
@@ -146,11 +218,53 @@ class MoveClipCommand(EditCommand):
 
     def execute(self) -> None:
         _clip_index(self.track, self.clip)
+        _ensure_track_unlocked(self.track)
         self.clip.timeline_position = self.new_position
 
     def undo(self) -> None:
         _clip_index(self.track, self.clip)
         self.clip.timeline_position = self.old_position
+
+
+class MoveClipToTrackCommand(EditCommand):
+    """Move a clip to another track and timeline position."""
+
+    def __init__(
+        self, source_track: Track, target_track: Track, clip: Clip, new_position: float
+    ):
+        _valid_time("new_position", new_position)
+        self.source_track = source_track
+        self.target_track = target_track
+        self.clip = clip
+        self.new_position = new_position
+        self.old_position = clip.timeline_position
+        self.old_index: int | None = None
+
+    def execute(self) -> None:
+        index = _clip_index(self.source_track, self.clip)
+        _ensure_track_unlocked(self.source_track)
+        _ensure_track_unlocked(self.target_track)
+        if self.source_track is self.target_track:
+            self.clip.timeline_position = self.new_position
+            return
+        if any(item.id == self.clip.id for item in self.target_track.clips):
+            raise ValueError("clip already exists on the target Track")
+        self.old_index = index
+        self.source_track.clips.pop(index)
+        self.clip.timeline_position = self.new_position
+        self.target_track.clips.append(self.clip)
+
+    def undo(self) -> None:
+        if self.source_track is self.target_track:
+            _clip_index(self.source_track, self.clip)
+            self.clip.timeline_position = self.old_position
+            return
+        _ensure_track_unlocked(self.source_track)
+        _ensure_track_unlocked(self.target_track)
+        index = _clip_index(self.target_track, self.clip)
+        self.target_track.clips.pop(index)
+        self.clip.timeline_position = self.old_position
+        self.source_track.clips.insert(self.old_index or 0, self.clip)
 
 
 class RippleDeleteCommand(EditCommand):
@@ -164,6 +278,7 @@ class RippleDeleteCommand(EditCommand):
 
     def execute(self) -> None:
         clip_index = _clip_index(self.track, self.clip)
+        _ensure_track_unlocked(self.track)
         deleted_end = self.clip.timeline_end
         duration = self.clip.duration
         later_clips = [
@@ -187,6 +302,27 @@ class RippleDeleteCommand(EditCommand):
 
         for item, old_position in self._old_positions:
             item.timeline_position = old_position
+        self.track.clips.insert(self._clip_index, self.clip)
+
+
+class DeleteClipWithGapCommand(EditCommand):
+    """Remove a clip while leaving later clips at their current positions."""
+
+    def __init__(self, track: Track, clip: Clip):
+        self.track = track
+        self.clip = clip
+        self._clip_index: int | None = None
+
+    def execute(self) -> None:
+        self._clip_index = _clip_index(self.track, self.clip)
+        _ensure_track_unlocked(self.track)
+        self.track.clips.pop(self._clip_index)
+
+    def undo(self) -> None:
+        if self._clip_index is None:
+            raise ValueError("clip has not been deleted")
+        if any(item is self.clip for item in self.track.clips):
+            raise ValueError("clip is already on this Track")
         self.track.clips.insert(self._clip_index, self.clip)
 
 

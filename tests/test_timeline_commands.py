@@ -5,9 +5,14 @@ from domain.effect import Effect, EffectType
 from domain.media_asset import MediaAsset
 from domain.track import Track
 from editing import (
+    CommandGroup,
     CommandHistory,
+    DeleteClipWithGapCommand,
     MoveClipCommand,
+    MoveClipToTrackCommand,
     RippleDeleteCommand,
+    SetTrackLockCommand,
+    SetTrackMuteCommand,
     SplitClipCommand,
     TrimClipCommand,
     find_overlaps,
@@ -43,6 +48,30 @@ def test_split_clip_keeps_media_and_effects(asset):
 
     history.redo()
     assert track.clips == [left, right]
+
+
+def test_grouped_split_keeps_video_and_audio_aligned_through_undo_redo(asset):
+    video_track = Track("Video 1")
+    audio_track = Track("Audio 1")
+    video_clip = Clip(asset, 0.0, 0.0, 20.0)
+    audio_clip = Clip(asset, 0.0, 0.0, 20.0)
+    video_track.add_clip(video_clip)
+    audio_track.add_clip(audio_clip)
+    history = CommandHistory()
+
+    history.execute(CommandGroup([
+        SplitClipCommand(video_track, video_clip, 8.0),
+        SplitClipCommand(audio_track, audio_clip, 8.0),
+    ]))
+
+    assert [clip.timeline_position for clip in video_track.clips] == [0.0, 8.0]
+    assert [clip.timeline_position for clip in audio_track.clips] == [0.0, 8.0]
+    history.undo()
+    assert video_track.clips == [video_clip]
+    assert audio_track.clips == [audio_clip]
+    history.redo()
+    assert [clip.timeline_position for clip in video_track.clips] == [0.0, 8.0]
+    assert [clip.timeline_position for clip in audio_track.clips] == [0.0, 8.0]
 
 
 # 2. Reject a split at the clip boundary
@@ -115,6 +144,29 @@ def test_move_clip_rejects_negative_position(asset):
         MoveClipCommand(track, clip, -1.0)
 
 
+def test_move_clip_between_tracks_can_undo_and_redo(asset):
+    source = Track("Video 1")
+    target = Track("Video 2")
+    clip = Clip(asset, 3.0, 0.0, 8.0)
+    source.add_clip(clip)
+    history = CommandHistory()
+
+    history.execute(MoveClipToTrackCommand(source, target, clip, 12.0))
+    assert source.clips == []
+    assert target.clips == [clip]
+    assert clip.timeline_position == 12.0
+
+    history.undo()
+    assert source.clips == [clip]
+    assert target.clips == []
+    assert clip.timeline_position == 3.0
+
+    history.redo()
+    assert source.clips == []
+    assert target.clips == [clip]
+    assert clip.timeline_position == 12.0
+
+
 # 7. Ripple delete later clips and restore them on undo
 def test_ripple_delete_shifts_later_clips_and_can_undo_redo(asset):
     track = Track("Video 1")
@@ -155,3 +207,79 @@ def test_find_overlaps_on_same_track(asset):
 def test_find_overlaps_rejects_invalid_track():
     with pytest.raises(TypeError, match="Track"):
         find_overlaps("Video 1")
+
+
+# 10. Change track mute state and restore it through undo and redo
+def test_track_mute_state_can_be_undone_and_redone():
+    track = Track("Audio 1")
+    history = CommandHistory()
+
+    history.execute(SetTrackMuteCommand(track, True))
+    assert track.is_muted is True
+
+    history.undo()
+    assert track.is_muted is False
+
+    history.redo()
+    assert track.is_muted is True
+
+
+# 11. Change track lock state and restore it through undo and redo
+def test_track_lock_state_can_be_undone_and_redone():
+    track = Track("Video 1")
+    history = CommandHistory()
+
+    history.execute(SetTrackLockCommand(track, True))
+    assert track.is_locked is True
+
+    history.undo()
+    assert track.is_locked is False
+
+    history.redo()
+    assert track.is_locked is True
+
+
+# 12. Reject clip edits while their track is locked
+@pytest.mark.parametrize(
+    "edit", ("split", "trim", "move", "ripple_delete", "delete_with_gap")
+)
+def test_locked_track_rejects_clip_edits(asset, edit):
+    track = Track("Video 1", is_locked=True)
+    clip = Clip(asset, 10.0, 5.0, 25.0)
+    track.add_clip(clip)
+    commands = {
+        "split": SplitClipCommand(track, clip, 18.0),
+        "trim": TrimClipCommand(track, clip, source_out=20.0),
+        "move": MoveClipCommand(track, clip, 40.0),
+        "ripple_delete": RippleDeleteCommand(track, clip),
+        "delete_with_gap": DeleteClipWithGapCommand(track, clip),
+    }
+
+    with pytest.raises(PermissionError, match="locked Track"):
+        commands[edit].execute()
+
+    assert track.clips == [clip]
+    assert (clip.timeline_position, clip.source_in, clip.source_out) == (
+        10.0, 5.0, 25.0
+    )
+
+
+# 13. Delete a clip without shifting later clips
+def test_delete_clip_with_gap_keeps_later_clip_positions(asset):
+    track = Track("Video 1")
+    removed = Clip(asset, 10.0, 5.0, 15.0)
+    later = Clip(asset, 20.0, 20.0, 25.0)
+    track.add_clip(removed)
+    track.add_clip(later)
+    history = CommandHistory()
+
+    history.execute(DeleteClipWithGapCommand(track, removed))
+    assert track.clips == [later]
+    assert later.timeline_position == 20.0
+
+    history.undo()
+    assert track.clips == [removed, later]
+
+    history.redo()
+    assert track.clips == [later]
+    assert later.timeline_position == 20.0
